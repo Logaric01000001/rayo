@@ -24,6 +24,7 @@ const usage = `rayo %s
   rayo status | logs | down           ver, leer logs, apagar y ver cuanto costo
   rayo reconnect                      reabre el tunel SSH
   rayo connect CLIENTE...             configura opencode, hermes, openclaw (claude/aider: rayo run)
+  rayo connect artex [ruta/.env]      configura ARTEX (en Docker) para usar tu GPU
   rayo run CLIENTE | -- COMANDO       ejecuta un cliente apuntando a la GPU
   rayo env [--dotenv] [--docker]      variables para cualquier herramienta (ARTEX, PentAGI, scripts...)
   rayo history | --version
@@ -70,6 +71,10 @@ func main() {
 	case "env":
 		cmdEnv(args)
 	case "connect":
+		if len(args) > 0 && args[0] == "artex" {
+			connectArtex(args[1:])
+			return
+		}
 		s := loadState()
 		display, ctx := "modelo", 32768
 		if s != nil {

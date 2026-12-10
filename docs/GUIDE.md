@@ -177,5 +177,12 @@ rayo env --dotenv --docker            # URL using host.docker.internal
 and add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service in its `docker-compose.yml`. Avoid
 `--bind 0.0.0.0`: it would expose the model to your network with no key.
 
+For **ARTEX** there is a shortcut that writes its `.env` for you (variables taken from its `.env.example`: `ARTEX_LLM_PROVIDER=openai`, `ARTEX_LLM_BASE_URL`, `ARTEX_LLM_MODEL`, `OPENAI_API_KEY` and `ARTEX_LLM_PRIVATE_ENDPOINTS`):
+
+```bash
+rayo connect artex path/to/ARTEX     # edits its .env (keeps a .rayo.bak copy) and opens the tunnel on the Docker bridge
+docker compose up -d                 # restart ARTEX
+```
+
 Rayo does not know each tool's variable names; check your tool's `.env.example` and pass them with `--base-url-var`,
 `--key-var` and `--model-var`.

@@ -103,6 +103,7 @@ func findOffer(needGB, maxPrice float64, verified bool, disk int, ramGB, cuda fl
 			q := map[string]any{
 				"external": cmp("eq", false), "rentable": cmp("eq", true), "rented": cmp("eq", false),
 				"num_gpus":          cmp("eq", n),
+				"cpu_arch":          cmp("eq", "amd64"),
 				"gpu_ram":           cmp("gte", (int(needGB)/n+1)*1000),
 				"compute_cap":       cmp("gte", 800),
 				"reliability":       cmp("gt", 0.98),

@@ -50,35 +50,25 @@ type quant struct {
 }
 
 func listQuants(repo string) ([]quant, error) {
-	var files []struct {
-		Path string `json:"path"`
-		Size int64  `json:"size"`
-		LFS  *struct {
-			Size int64 `json:"size"`
-		} `json:"lfs"`
-	}
-	if err := hfGet("models/"+repo+"/tree/main?recursive=true", &files); err != nil {
+	files, err := hfFiles(repo)
+	if err != nil {
 		return nil, err
 	}
-	sum := map[string]float64{}
+	names := map[string]bool{}
 	for _, f := range files {
 		p := strings.ToLower(f.Path)
 		if !strings.HasSuffix(p, ".gguf") || strings.Contains(p, "mmproj") {
 			continue
 		}
-		m := quantRE.FindStringSubmatch(filepath.Base(f.Path))
-		if m == nil {
-			continue
+		if m := quantRE.FindStringSubmatch(filepath.Base(f.Path)); m != nil {
+			names[strings.ToUpper(m[1])] = true
 		}
-		sz := f.Size
-		if f.LFS != nil && f.LFS.Size > 0 {
-			sz = f.LFS.Size
-		}
-		sum[m[1]] += float64(sz) / 1e9
 	}
-	out := make([]quant, 0, len(sum))
-	for n, g := range sum {
-		out = append(out, quant{n, g})
+	out := make([]quant, 0, len(names))
+	for n := range names {
+		if _, b, ok := chooseFile(files, n); ok {
+			out = append(out, quant{n, float64(b) / 1e9})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].GB < out[j].GB })
 	return out, nil

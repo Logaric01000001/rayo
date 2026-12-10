@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -153,14 +154,19 @@ func runUp(model string, o *upOpts) {
 	}
 
 	var size, need, ram float64
+	var file string
 	if o.VRAM > 0 {
 		need = o.VRAM
 	} else {
-		sz, err := modelSizeGB(repo, quant)
+		f, sz, err := resolveModel(repo, quant)
+		file = f
 		if err != nil {
 			die("%v  (puedes forzar con --vram GB)", err)
 		}
 		size, need = sz, neededVRAM(sz, o.Ctx)
+		if file != "" {
+			fmt.Printf("archivo: %s\n", file)
+		}
 		fmt.Printf("modelo ~ %.1f GB -> VRAM estimada %.0f GB\n", size, need)
 	}
 	if o.CPUMoe {
@@ -215,14 +221,14 @@ func runUp(model string, o *upOpts) {
 
 	st := &State{Provider: o.Provider, Model: model, Ctx: o.Ctx, Price: price, T0: now()}
 	if o.Provider == "vast" {
-		id, err := createInstance(offerID, image, onstartScript(repo, quant, o.Ctx, o.CPUMoe, o.Idle), "rayo", disk)
+		id, err := createInstance(offerID, image, onstartScript(repo, quant, file, o.Ctx, o.CPUMoe, o.Idle), "rayo", disk)
 		if err != nil {
 			die("no se creo la instancia: %v", err)
 		}
 		st.Ref = map[string]any{"id": id}
 	} else {
 		user, host, p := parseSSH(o.SSH)
-		if err := dockerRun(user, host, p, repo, quant, o.Ctx, o.CPUMoe); err != nil {
+		if err := dockerRun(user, host, p, repo, quant, file, o.Ctx, o.CPUMoe); err != nil {
 			die("%v", err)
 		}
 		st.Ref = map[string]any{"user": user, "host": host, "port": p}
@@ -230,18 +236,7 @@ func runUp(model string, o *upOpts) {
 	saveState(st)
 	fmt.Println("instancia creada. Esperando a que arranque...")
 
-	var ep *endpoint
-	for i := 0; i < 240; i++ {
-		ep = getEndpoint(st)
-		if ep != nil && ep.Status == "running" && ep.Host != "" && openTunnel(ep.Host, ep.Port, ep.User, port) {
-			break
-		}
-		ep = nil
-		time.Sleep(5 * time.Second)
-	}
-	if ep == nil {
-		die("la instancia no arranco a tiempo. Revisa `rayo status`; destruyela con `rayo down`.")
-	}
+	ep := waitInstance(st, port)
 	fmt.Printf("tunel abierto -> localhost:%d. Descargando/cargando el modelo (puede tardar varios minutos)...\n", port)
 
 	t := time.Now()
@@ -313,13 +308,13 @@ func parseSSH(t string) (user, host, port string) {
 	return
 }
 
-func dockerRun(user, host, p, repo, quant string, ctx int, cpuMoe bool) error {
+func dockerRun(user, host, p, repo, quant, file string, ctx int, cpuMoe bool) error {
 	tok := ""
 	if t := os.Getenv("HF_TOKEN"); t != "" {
 		tok = "-e HF_TOKEN=" + t + " "
 	}
 	cmd := fmt.Sprintf("docker rm -f rayo >/dev/null 2>&1; docker run -d --name rayo --gpus all -p 127.0.0.1:%d:%d "+
-		"-v $HOME/.cache/rayo:/root/.cache %s%s %s", port, port, tok, image, llamaArgs(repo, quant, ctx, cpuMoe, "0.0.0.0"))
+		"-v $HOME/.cache/rayo:/root/.cache %s%s %s", port, port, tok, image, llamaArgs(repo, quant, file, ctx, cpuMoe, "0.0.0.0"))
 	out, err := exec.Command("ssh", "-p", p, "-o", "StrictHostKeyChecking=accept-new", user+"@"+host, cmd).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("no pude arrancar el contenedor en %s: %s", host, truncate(string(out), 300))
@@ -507,4 +502,44 @@ func cmdRun(args []string) {
 	if err := syscall.Exec(path, args, env); err != nil {
 		die("%v", err)
 	}
+}
+
+// waitInstance espera a que la instancia este corriendo y abre el tunel, mostrando el estado.
+func waitInstance(st *State, fwd int) *endpoint {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	go func() {
+		<-sig
+		fmt.Println("\nInterrumpido. La GPU sigue encendida y cobrando: apagala con `rayo down`.")
+		os.Exit(130)
+	}()
+	t, last := time.Now(), ""
+	warned := false
+	for time.Since(t) < 20*time.Minute {
+		ep := getEndpoint(st)
+		status := "esperando a Vast"
+		if ep != nil {
+			status = ep.Status
+			if status == "" {
+				status = "creando"
+			}
+			if ep.Status == "running" && ep.Host != "" && openTunnel(ep.Host, ep.Port, ep.User, fwd) {
+				signal.Stop(sig)
+				return ep
+			}
+		}
+		if status != last {
+			d := int(time.Since(t).Seconds())
+			fmt.Printf("  [%02d:%02d] estado de la instancia: %s\n", d/60, d%60, status)
+			last = status
+		}
+		if !warned && time.Since(t) > 6*time.Minute {
+			warned = true
+			fmt.Println("  Tarda mas de lo normal (algunas maquinas descargan la imagen lento o no sirven).")
+			fmt.Println("  Puedes esperar, o cortar con Ctrl+C y correr `rayo down` para no pagar mas.")
+		}
+		time.Sleep(5 * time.Second)
+	}
+	die("la instancia no arranco a tiempo. Destruyela con `rayo down` y prueba otra oferta (sube --max-price).")
+	return nil
 }

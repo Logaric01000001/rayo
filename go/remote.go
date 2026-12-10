@@ -2,11 +2,12 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -72,13 +73,17 @@ func remoteLog(ep *endpoint, n int) string {
 	return strings.TrimSpace(out.String())
 }
 
-func llamaArgs(repo, quant string, ctx int, cpuMoe bool, host string) string {
+func llamaArgs(repo, quant, file string, ctx int, cpuMoe bool, host string) string {
 	moe := ""
 	if cpuMoe {
 		moe = " --cpu-moe"
 	}
-	return fmt.Sprintf("-hf %s:%s --alias %s --host %s --port %d -ngl 99 -c %d -np 1 --jinja -fa on "+
-		"--cache-type-k q8_0 --cache-type-v q8_0 --metrics%s", repo, quant, alias, host, port, ctx, moe)
+	src := fmt.Sprintf("-hf %s:%s", repo, quant)
+	if file != "" {
+		src = fmt.Sprintf("-hf %s --hf-file %s", repo, file)
+	}
+	return fmt.Sprintf("%s --alias %s --host %s --port %d -ngl 99 -c %d -np 1 --jinja -fa on "+
+		"--cache-type-k q8_0 --cache-type-v q8_0 --metrics%s", src, alias, host, port, ctx, moe)
 }
 
 const watchdog = `
@@ -99,8 +104,8 @@ const watchdog = `
 ) > /var/log/watchdog.log 2>&1 &
 `
 
-func onstartScript(repo, quant string, ctx int, cpuMoe bool, idleMin int) string {
-	s := fmt.Sprintf("nohup /app/llama-server %s > /var/log/llama.log 2>&1 &\n", llamaArgs(repo, quant, ctx, cpuMoe, "127.0.0.1"))
+func onstartScript(repo, quant, file string, ctx int, cpuMoe bool, idleMin int) string {
+	s := fmt.Sprintf("nohup /app/llama-server %s > /var/log/llama.log 2>&1 &\n", llamaArgs(repo, quant, file, ctx, cpuMoe, "127.0.0.1"))
 	if idleMin > 0 {
 		w := strings.ReplaceAll(watchdog, "{PORT}", fmt.Sprint(port))
 		w = strings.ReplaceAll(w, "{IDLE}", fmt.Sprint(idleMin))
@@ -116,43 +121,78 @@ func hfURL() string {
 	return "https://huggingface.co"
 }
 
-// modelSizeGB suma los .gguf del repo que coinciden con la cuantizacion (excluye mmproj).
-func modelSizeGB(repo, quant string) (float64, error) {
-	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/models/%s/tree/main?recursive=true", hfURL(), repo), nil)
-	if t := os.Getenv("HF_TOKEN"); t != "" {
-		req.Header.Set("Authorization", "Bearer "+t)
+type hfFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	LFS  *struct {
+		Size int64 `json:"size"`
+	} `json:"lfs"`
+}
+
+func (f hfFile) bytes() int64 {
+	if f.LFS != nil && f.LFS.Size > 0 {
+		return f.LFS.Size
 	}
-	resp, err := httpc.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("no pude leer %s en Hugging Face (%v)", repo, err)
-	}
-	defer resp.Body.Close()
-	var files []struct {
-		Path string `json:"path"`
-		Size int64  `json:"size"`
-		LFS  *struct {
-			Size int64 `json:"size"`
-		} `json:"lfs"`
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&files) != nil {
-		return 0, fmt.Errorf("no pude leer %s en Hugging Face (HTTP %d)", repo, resp.StatusCode)
-	}
-	var total int64
-	q := strings.ToLower(quant)
+	return f.Size
+}
+
+var shardRE = regexp.MustCompile(`-\d+-of-\d+`)
+
+// chooseFile elige UN archivo para una cuantizacion. Si el repo trae variantes (multilingual, mtp, vision...)
+// se queda con la de nombre mas corto (la base). Si son fragmentos (-00001-of-0000N) los suma y devuelve file="".
+func chooseFile(files []hfFile, quant string) (file string, bytes int64, ok bool) {
+	var cands []hfFile
 	for _, f := range files {
 		p := strings.ToLower(f.Path)
-		if strings.HasSuffix(p, ".gguf") && strings.Contains(p, q) && !strings.Contains(p, "mmproj") {
-			if f.LFS != nil && f.LFS.Size > 0 {
-				total += f.LFS.Size
-			} else {
-				total += f.Size
-			}
+		if !strings.HasSuffix(p, ".gguf") || strings.Contains(p, "mmproj") {
+			continue
+		}
+		if m := quantRE.FindStringSubmatch(filepath.Base(f.Path)); m != nil && strings.EqualFold(m[1], quant) {
+			cands = append(cands, f)
 		}
 	}
-	if total == 0 {
-		return 0, fmt.Errorf("no encontre archivos .gguf con cuantizacion %q en %s", quant, repo)
+	if len(cands) == 0 {
+		return "", 0, false
 	}
-	return float64(total) / 1e9, nil
+	var shards int64
+	n := 0
+	for _, f := range cands {
+		if shardRE.MatchString(f.Path) {
+			shards += f.bytes()
+			n++
+		}
+	}
+	if n > 0 && n == len(cands) {
+		return "", shards, true
+	}
+	best := cands[0]
+	for _, f := range cands[1:] {
+		if len(f.Path) < len(best.Path) {
+			best = f
+		}
+	}
+	return best.Path, best.bytes(), true
+}
+
+func hfFiles(repo string) ([]hfFile, error) {
+	var files []hfFile
+	if err := hfGet("models/"+repo+"/tree/main?recursive=true", &files); err != nil {
+		return nil, fmt.Errorf("no pude leer %s en Hugging Face (%v)", repo, err)
+	}
+	return files, nil
+}
+
+// resolveModel devuelve el archivo exacto a usar (vacio si son fragmentos) y su tamano en GB.
+func resolveModel(repo, quant string) (string, float64, error) {
+	files, err := hfFiles(repo)
+	if err != nil {
+		return "", 0, err
+	}
+	f, b, ok := chooseFile(files, quant)
+	if !ok {
+		return "", 0, fmt.Errorf("no encontre archivos .gguf con cuantizacion %q en %s", quant, repo)
+	}
+	return f, float64(b) / 1e9, nil
 }
 
 func neededVRAM(sizeGB float64, ctx int) float64 {

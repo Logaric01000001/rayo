@@ -262,18 +262,7 @@ func runComfy(o *comfyOpts) {
 		Port: comfyPort, Path: "/system_stats", Price: off.Price, T0: now()}
 	saveState(st)
 	fmt.Println("instancia creada. Esperando a que arranque...")
-	var ep *endpoint
-	for i := 0; i < 240; i++ {
-		ep = getEndpoint(st)
-		if ep != nil && ep.Status == "running" && ep.Host != "" && openTunnel(ep.Host, ep.Port, ep.User, comfyPort) {
-			break
-		}
-		ep = nil
-		time.Sleep(5 * time.Second)
-	}
-	if ep == nil {
-		die("la instancia no arranco a tiempo. Revisa `rayo status`; destruyela con `rayo down`.")
-	}
+	ep := waitInstance(st, comfyPort)
 	fmt.Printf("tunel abierto -> localhost:%d. Instalando ComfyUI y descargando modelos...\n", comfyPort)
 	t, seen := time.Now(), ""
 	for !apiReady(comfyPort, "/system_stats") {

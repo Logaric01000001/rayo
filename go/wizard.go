@@ -265,6 +265,7 @@ type wstate struct {
 	ctx                       int
 	maxp                      float64
 	cpuMoe                    bool
+	noThink                   bool
 }
 
 // Cada paso devuelve +1 (siguiente), -1 (volver) o 0 (repetir).
@@ -391,6 +392,17 @@ func stepCtx(w *wstate) int {
 	}
 }
 
+func stepRazona(w *wstate) int {
+	i, err := pick("Razonamiento del modelo (si lo tiene, escribe un bloque de 'pensamiento' antes de responder):",
+		[]string{"Rapido: sin razonar (recomendado para agentes: mucho mas veloz y gasta menos contexto)",
+			"Con razonamiento (mejor en problemas dificiles, pero lento)"}, 1, true)
+	if err != nil {
+		return -1
+	}
+	w.noThink = i == 0
+	return 1
+}
+
 func stepCliente(w *wstate) int {
 	opts := append(append([]string{}, clientList...), "Todos (opencode, hermes, openclaw)")
 	i, err := pick("Con que agente de codigo lo vas a usar?", opts, 1, true)
@@ -452,7 +464,7 @@ func wizard() {
 		wizardComfy()
 		return
 	}
-	steps := []func(*wstate) int{stepBuscar, stepRepo, stepQuant, stepCtx, stepCliente, stepPrecio, stepMoE}
+	steps := []func(*wstate) int{stepBuscar, stepRepo, stepQuant, stepCtx, stepRazona, stepCliente, stepPrecio, stepMoE}
 	w := &wstate{}
 	for i := 0; i < len(steps); {
 		i += steps[i](w)
@@ -461,5 +473,5 @@ func wizard() {
 		}
 	}
 	runUp(w.repo+":"+w.quant, &upOpts{Provider: "vast", Client: w.client, Ctx: w.ctx, MaxPrice: w.maxp,
-		Idle: 20, CPUMoe: w.cpuMoe})
+		Idle: 20, CPUMoe: w.cpuMoe, NoThink: w.noThink})
 }

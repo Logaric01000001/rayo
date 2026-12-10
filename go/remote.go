@@ -127,6 +127,9 @@ func remoteLog(ep *endpoint, n int) string {
 	return strings.TrimSpace(out.String())
 }
 
+// noThink apaga el razonamiento del modelo (llama-server --reasoning off): respuestas mucho mas rapidas.
+var noThink bool
+
 func llamaArgs(repo, quant, file string, ctx int, cpuMoe bool, host string) string {
 	moe := ""
 	if cpuMoe {
@@ -136,8 +139,12 @@ func llamaArgs(repo, quant, file string, ctx int, cpuMoe bool, host string) stri
 	if file != "" {
 		src = fmt.Sprintf("-hf %s --hf-file %s", repo, file)
 	}
+	think := ""
+	if noThink {
+		think = " --reasoning off"
+	}
 	return fmt.Sprintf("%s --alias %s --host %s --port %d -ngl 99 -c %d -np 1 --jinja -fa on "+
-		"--cache-type-k q8_0 --cache-type-v q8_0 --metrics --no-reasoning-preserve%s", src, alias, host, port, ctx, moe)
+		"--cache-type-k q8_0 --cache-type-v q8_0 --metrics --no-reasoning-preserve%s%s", src, alias, host, port, ctx, think, moe)
 }
 
 const watchdog = `

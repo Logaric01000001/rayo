@@ -29,7 +29,7 @@ const usage = `rayo %s
   rayo env [--dotenv] [--docker]      variables para cualquier herramienta (ARTEX, PentAGI, scripts...)
   rayo history | --version
 
-Opciones de up: --ctx N --max-price USD --vram GB --idle-min N --cpu-moe --unverified
+Opciones de up: --ctx N --max-price USD --vram GB --idle-min N --cpu-moe --no-think --unverified
                 --client a,b --provider vast|ssh --ssh user@host[:puerto] --price USD -y --dry-run
 `
 
@@ -134,6 +134,7 @@ func cmdUp(args []string) {
 	unver := fs.Bool("unverified", false, "incluir hosts no verificados")
 	idle := fs.Int("idle-min", 20, "minutos sin uso antes de autodestruirse (0 = nunca)")
 	cpuMoe := fs.Bool("cpu-moe", false, "expertos MoE en RAM")
+	noThinkF := fs.Bool("no-think", false, "apagar el razonamiento del modelo (mas rapido)")
 	yes := fs.Bool("y", false, "no pedir confirmacion")
 	dry := fs.Bool("dry-run", false, "solo mostrar oferta")
 	pos := parseFlags(fs, args)
@@ -142,7 +143,7 @@ func cmdUp(args []string) {
 		return
 	}
 	o := &upOpts{Provider: *prov, SSH: *sshT, Price: *priceF, Client: *client, Ctx: *ctx, MaxPrice: *maxPrice,
-		VRAM: *vram, Unverified: *unver, Idle: *idle, CPUMoe: *cpuMoe, Yes: *yes, Dry: *dry}
+		VRAM: *vram, Unverified: *unver, Idle: *idle, CPUMoe: *cpuMoe, NoThink: *noThinkF, Yes: *yes, Dry: *dry}
 	runUp(pos[0], o)
 }
 
@@ -151,10 +152,12 @@ type upOpts struct {
 	Price, MaxPrice, VRAM float64
 	Ctx, Idle             int
 	Unverified, CPUMoe    bool
+	NoThink               bool
 	Yes, Dry              bool
 }
 
 func runUp(model string, o *upOpts) {
+	noThink = o.NoThink
 	repo, quant, _ := strings.Cut(model, ":")
 	if quant == "" {
 		quant = "Q4_K_M"

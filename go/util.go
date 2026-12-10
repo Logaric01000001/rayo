@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	version = "0.3.7"
+	version = "0.3.8"
 
 	port  = 8080
 	alias = "vast-model"

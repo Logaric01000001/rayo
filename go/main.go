@@ -539,18 +539,26 @@ func waitInstance(st *State, fwd int) *endpoint {
 	}()
 	t, last := time.Now(), ""
 	warned := false
+	fmt.Println("  Esto tarda de 3 a 10 minutos: la GPU descarga la imagen de llama.cpp y el modelo. No esta trabado.")
 	for time.Since(t) < 20*time.Minute {
 		ep, qerr := getEndpointErr(st)
 		status := "esperando a Vast"
 		if qerr != nil {
 			status = "no pude consultar Vast: " + truncate(qerr.Error(), 160)
 		} else if ep == nil {
-			status = "Vast no encuentra la instancia (puede haberse caido)"
+			if time.Since(t) < 90*time.Second {
+				status = "Vast esta registrando la instancia"
+			} else {
+				status = "Vast no encuentra la instancia (puede haberse caido; prueba `rayo status`)"
+			}
 		}
 		if ep != nil {
 			status = ep.Status
-			if status == "" {
+			switch status {
+			case "":
 				status = "creando"
+			case "loading":
+				status = "cargando (descargando la imagen y el modelo)"
 			}
 			if ep.Status == "running" && ep.Host != "" && openTunnel(ep.Host, ep.Port, ep.User, fwd) {
 				signal.Stop(sig)

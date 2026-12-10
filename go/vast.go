@@ -80,7 +80,7 @@ type offer struct {
 
 func cmp(op string, v any) map[string]any { return map[string]any{op: v} }
 
-// findOffer busca en paralelo con 1, 2 y 4 GPUs y devuelve la mas barata.
+// findOffer busca en paralelo con 1, 2 y 4 GPUs y devuelve la mas barata (con una pequena penalizacion por cada GPU extra).
 func findOffer(needGB, maxPrice float64, verified bool, disk int, ramGB, cuda float64, minNet int) (*offer, error) {
 	net := 300
 	if needGB > 15 {
@@ -151,7 +151,15 @@ func findOffer(needGB, maxPrice float64, verified bool, disk int, ramGB, cuda fl
 	if len(all) == 0 {
 		return nil, nil
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].Price < all[j].Price })
+	// Repartir un modelo entre varias GPUs por PCIe es mas lento: cada GPU extra pesa un 25% en la comparacion.
+	score := func(o offer) float64 {
+		n := o.NumGPUs
+		if n < 1 {
+			n = 1
+		}
+		return o.Price * (1 + 0.25*float64(n-1))
+	}
+	sort.SliceStable(all, func(i, j int) bool { return score(all[i]) < score(all[j]) })
 	return &all[0], nil
 }
 

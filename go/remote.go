@@ -36,7 +36,7 @@ func openTunnel(host, port, user string, fwd int) bool {
 	c := exec.Command("ssh", "-M", "-S", sockPth, "-f", "-N", "-p", port,
 		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/dev/null",
 		"-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes",
-		"-L", fmt.Sprintf("%d:127.0.0.1:%d", fwd, fwd), user+"@"+host)
+		"-L", fmt.Sprintf("%s%d:127.0.0.1:%d", bindPrefix(), fwd, fwd), user+"@"+host)
 	c.WaitDelay = 8 * time.Second
 	return c.Run() == nil
 }
@@ -197,4 +197,12 @@ func resolveModel(repo, quant string) (string, float64, error) {
 
 func neededVRAM(sizeGB float64, ctx int) float64 {
 	return sizeGB*1.08 + 2 + float64(ctx)/32768*3
+}
+
+// bindPrefix devuelve "DIRECCION:" si el usuario pidio exponer el tunel a otra interfaz (p. ej. la de Docker).
+func bindPrefix() string {
+	if s := loadState(); s != nil && s.Bind != "" {
+		return s.Bind + ":"
+	}
+	return ""
 }

@@ -25,7 +25,8 @@ const usage = `rayo %s
   rayo reconnect                      reabre el tunel SSH
   rayo connect CLIENTE...             configura opencode, hermes, openclaw (claude/aider: rayo run)
   rayo run CLIENTE | -- COMANDO       ejecuta un cliente apuntando a la GPU
-  rayo history | env | --version
+  rayo env [--dotenv] [--docker]      variables para cualquier herramienta (ARTEX, PentAGI, scripts...)
+  rayo history | --version
 
 Opciones de up: --ctx N --max-price USD --vram GB --idle-min N --cpu-moe --unverified
                 --client a,b --provider vast|ssh --ssh user@host[:puerto] --price USD -y --dry-run
@@ -51,19 +52,23 @@ func main() {
 	case "down":
 		cmdDown()
 	case "reconnect":
+		fs := flag.NewFlagSet("reconnect", flag.ExitOnError)
+		bind := fs.String("bind", "", "exponer el tunel en esta direccion (p. ej. 172.17.0.1 para contenedores Docker)")
+		parseFlags(fs, args)
+		if *bind != "" {
+			if s := loadState(); s != nil {
+				s.Bind = *bind
+				saveState(s)
+				if *bind == "0.0.0.0" {
+					fmt.Println("AVISO: 0.0.0.0 deja el modelo accesible desde tu red local sin clave. Mejor usa la IP del puente de Docker (172.17.0.1).")
+				}
+			}
+		}
 		cmdReconnect()
 	case "history":
 		cmdHistory()
 	case "env":
-		keys := make([]string, 0)
-		e := clientEnv(false)
-		for k := range e {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Printf("export %s=%s\n", k, e[k])
-		}
+		cmdEnv(args)
 	case "connect":
 		s := loadState()
 		display, ctx := "modelo", 32768
@@ -561,4 +566,58 @@ func waitInstance(st *State, fwd int) *endpoint {
 	}
 	die("la instancia no arranco a tiempo. Destruyela con `rayo down` y prueba otra oferta (sube --max-price).")
 	return nil
+}
+
+func cmdEnv(args []string) {
+	fs := flag.NewFlagSet("env", flag.ExitOnError)
+	dotenv := fs.Bool("dotenv", false, "formato KEY=valor (para archivos .env) en vez de export")
+	docker := fs.Bool("docker", false, "URL para herramientas que corren en Docker (host.docker.internal)")
+	urlVar := fs.String("base-url-var", "", "nombre de la variable de la URL en tu herramienta")
+	keyVar := fs.String("key-var", "", "nombre de la variable de la clave")
+	modelVar := fs.String("model-var", "", "nombre de la variable del modelo")
+	parseFlags(fs, args)
+	host := "127.0.0.1"
+	if *docker {
+		host = "host.docker.internal"
+	}
+	url := fmt.Sprintf("http://%s:%d/v1", host, port)
+	vars := [][2]string{}
+	if *urlVar != "" || *keyVar != "" || *modelVar != "" {
+		if *urlVar != "" {
+			vars = append(vars, [2]string{*urlVar, url})
+		}
+		if *keyVar != "" {
+			vars = append(vars, [2]string{*keyVar, "sk-local"})
+		}
+		if *modelVar != "" {
+			vars = append(vars, [2]string{*modelVar, alias})
+		}
+	} else {
+		vars = [][2]string{{"OPENAI_BASE_URL", url}, {"OPENAI_API_BASE", url}, {"OPENAI_API_KEY", "sk-local"}, {"OPENAI_MODEL", alias}}
+		if !*docker {
+			e := clientEnv(false)
+			keys := make([]string, 0)
+			for k := range e {
+				if strings.HasPrefix(k, "ANTHROPIC_") {
+					keys = append(keys, k)
+				}
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				vars = append(vars, [2]string{k, e[k]})
+			}
+		}
+	}
+	for _, kv := range vars {
+		if *dotenv {
+			fmt.Printf("%s=%s\n", kv[0], kv[1])
+		} else {
+			fmt.Printf("export %s=%s\n", kv[0], kv[1])
+		}
+	}
+	if *docker {
+		fmt.Fprintln(os.Stderr, "\nPara que un contenedor llegue al modelo:")
+		fmt.Fprintln(os.Stderr, "  1) rayo reconnect --bind 172.17.0.1      (IP del puente docker0; revisa la tuya con `ip addr show docker0`)")
+		fmt.Fprintln(os.Stderr, "  2) en su docker-compose.yml, bajo el servicio:  extra_hosts: [\"host.docker.internal:host-gateway\"]")
+	}
 }

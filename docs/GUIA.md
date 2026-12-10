@@ -155,3 +155,28 @@ SSH en la cuenta de Vast, y `pipx uninstall vastai`.
 - Los servidores de Vast son maquinas de terceros: no envies secretos, claves ni datos de clientes.
 - Usa un token de Hugging Face (`export HF_TOKEN=...`) solo si el modelo lo exige.
 - Eres responsable del uso que le des a los modelos y de cumplir la ley, los terminos de Vast y la licencia de cada modelo.
+
+## 5c. Conectar otras herramientas (ARTEX, PentAGI, scripts...)
+
+Cualquier herramienta que acepte un endpoint compatible con OpenAI sirve. Rayo lo expone en `http://127.0.0.1:8080/v1`
+(clave cualquiera, modelo `vast-model`). Para sacar las variables:
+
+```bash
+rayo env                       # export OPENAI_BASE_URL=...  (para tu shell)
+rayo env --dotenv              # formato KEY=valor, para pegar en un .env
+rayo env --dotenv --base-url-var LLM_BASE_URL --key-var LLM_API_KEY --model-var LLM_MODEL   # con los nombres de TU herramienta
+```
+
+Si la herramienta corre en Docker (por ejemplo con `docker compose`), `127.0.0.1` dentro del contenedor es el propio
+contenedor. Usa:
+
+```bash
+rayo reconnect --bind 172.17.0.1      # abre el tunel tambien en el puente de Docker (mira tu IP con: ip addr show docker0)
+rayo env --dotenv --docker            # URL con host.docker.internal
+```
+
+y en el `docker-compose.yml` del servicio agrega `extra_hosts: ["host.docker.internal:host-gateway"]`. Evita
+`--bind 0.0.0.0`: dejaria el modelo accesible desde tu red sin clave.
+
+Rayo no conoce los nombres de variables de cada herramienta; mira el `.env.example` de la tuya y pasalos con
+`--base-url-var`, `--key-var` y `--model-var`.

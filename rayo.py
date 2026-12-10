@@ -11,7 +11,7 @@ Uso:
 """
 import argparse, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 REPO_URL = "git+https://github.com/Logaric01000001/rayo"
 PORT = 8080
 ALIAS = "vast-model"                      # nombre fijo del modelo en OpenCode
@@ -25,6 +25,31 @@ OC_CONFIG = os.path.expanduser("~/.config/opencode/opencode.json")
 def die(msg):
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def _api_key():
+    for p in (os.path.expanduser("~/.config/vastai/vast_api_key"), os.path.expanduser("~/.vast_api_key")):
+        try:
+            return open(p).read().strip()
+        except OSError:
+            pass
+    return os.environ.get("VAST_API_KEY", "")
+
+
+def vast_api(method, path, timeout=20):
+    """Llamada directa a la API de Vast (rapida: no arranca el CLI de Python). None si falla."""
+    import urllib.request
+    key = _api_key()
+    if not key:
+        return None
+    req = urllib.request.Request("https://console.vast.ai/api/v0" + path, method=method,
+                                 headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read().decode() or "{}"
+            return json.loads(body)
+    except Exception:
+        return None
 
 
 def vast(*args, soft=False):
@@ -229,7 +254,12 @@ class Vast:
         return {"id": res["new_contract"]}
 
     def endpoint(self, inst_ref):
-        inst = vast("show", "instance", str(inst_ref["id"]), soft=True)
+        inst = None
+        d = vast_api("GET", f"/instances/{inst_ref['id']}/")
+        if isinstance(d, dict):
+            inst = d.get("instances") if isinstance(d.get("instances"), dict) else (d if d.get("id") else None)
+        if not inst:
+            inst = vast("show", "instance", str(inst_ref["id"]), soft=True)
         if not inst:
             return None
         ep = {"status": inst.get("actual_status"), "user": "root", "log": "file"}
@@ -238,7 +268,14 @@ class Vast:
         return ep
 
     def destroy(self, inst_ref):
-        vast("destroy", "instance", str(inst_ref["id"]), soft=True)
+        """True si la instancia ya no existe."""
+        iid = str(inst_ref["id"])
+        d = vast_api("DELETE", f"/instances/{iid}/")
+        if isinstance(d, dict) and d.get("success", True) is not False:
+            return True
+        vast("destroy", "instance", iid, soft=True)
+        d = vast_api("GET", f"/instances/{iid}/")
+        return d is None or not (d.get("instances") if isinstance(d, dict) else d)
 
 
 class SSH:
@@ -278,6 +315,7 @@ class SSH:
         subprocess.run(["ssh", "-p", str(inst_ref["port"]), f"{inst_ref['user']}@{inst_ref['host']}",
                         "docker rm -f rayo"], capture_output=True)
         print("Contenedor detenido. OJO: destruye/apaga la máquina en el panel de tu proveedor para dejar de pagar.")
+        return True
 
 
 PROVIDERS = {"vast": Vast, "ssh": SSH}
@@ -1038,7 +1076,10 @@ def cmd_down(a):
             cmd_pull(argparse.Namespace(dest=None), reopen=True)
     close_tunnel()
     end = time.time()
-    PROVIDERS[s["provider"]]().destroy(s["ref"])
+    print("Destruyendo la GPU...", flush=True)
+    if not PROVIDERS[s["provider"]]().destroy(s["ref"]):
+        die("no pude confirmar que la GPU se destruyo. Sigue cobrando: revisa https://cloud.vast.ai/instances/ y destruyela ahi. (Rayo conserva el estado; reintenta con `rayo down`.)")
+    print("GPU destruida.", flush=True)
     record_session(s, end)
     os.remove(STATE)
     sec, cost = session_cost(s, end)
@@ -1113,6 +1154,10 @@ def cmd_uninstall(a):
 
 
 def main():
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     p = argparse.ArgumentParser(prog="rayo")
     sub = p.add_subparsers(dest="cmd")
     u = sub.add_parser("up")

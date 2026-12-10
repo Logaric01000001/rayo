@@ -81,10 +81,13 @@ type offer struct {
 func cmp(op string, v any) map[string]any { return map[string]any{op: v} }
 
 // findOffer busca en paralelo con 1, 2 y 4 GPUs y devuelve la mas barata.
-func findOffer(needGB, maxPrice float64, verified bool, disk int, ramGB float64) (*offer, error) {
+func findOffer(needGB, maxPrice float64, verified bool, disk int, ramGB, cuda float64, minNet int) (*offer, error) {
 	net := 300
 	if needGB > 15 {
 		net = 500
+	}
+	if minNet > 0 {
+		net = minNet
 	}
 	type res struct {
 		offers []offer
@@ -106,7 +109,7 @@ func findOffer(needGB, maxPrice float64, verified bool, disk int, ramGB float64)
 				"disk_space":        cmp("gte", disk),
 				"inet_down":         cmp("gte", net),
 				"direct_port_count": cmp("gte", 2),
-				"cuda_max_good":     cmp("gte", 12.4),
+				"cuda_max_good":     cmp("gte", cuda),
 				"order":             [][]string{{"dph_total", "asc"}},
 				"type":              "on-demand",
 				"limit":             20,
@@ -151,13 +154,13 @@ func findOffer(needGB, maxPrice float64, verified bool, disk int, ramGB float64)
 	return &all[0], nil
 }
 
-func createInstance(id int, onstart, label string, disk int) (int, error) {
+func createInstance(id int, img, onstart, label string, disk int) (int, error) {
 	env := map[string]string{}
 	if t := os.Getenv("HF_TOKEN"); t != "" {
 		env["HF_TOKEN"] = t
 	}
 	body := map[string]any{
-		"client_id": "me", "image": image, "env": env, "disk": disk, "label": label,
+		"client_id": "me", "image": img, "env": env, "disk": disk, "label": label,
 		"onstart": onstart, "runtype": "ssh_direc ssh_proxy", "force": false, "cancel_unavail": false,
 	}
 	var r struct {

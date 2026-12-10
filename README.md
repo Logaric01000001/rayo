@@ -10,6 +10,20 @@ rayo up someuser/Some-Model-GGUF:Q4_K_M --ctx 32768 --max-price 0.8
 rayo down
 ```
 
+## Go binary (preview)
+
+Rayo is being moved to Go: one static binary, no Python or pipx, instant start, and it talks to the Vast API
+directly (no `vastai` CLI). It has the same commands as the Python version (wizard, setup, doctor, search, up,
+comfy, pull, status, logs, down, history, connect, run, update, uninstall).
+
+```bash
+cd go && go build -o ~/.local/bin/rayo-go .     # needs Go 1.21+
+rayo-go --version
+```
+
+When a release is published you can also run `go/install.sh`. Until it is validated on real hardware, the Python
+version below stays the supported one.
+
 ## Quick start (3 steps, no experience needed)
 
 ```bash

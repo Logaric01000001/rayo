@@ -9,11 +9,12 @@ import (
 )
 
 const (
-	version = "0.3.0-dev"
-	port    = 8080
-	alias   = "vast-model"
-	image   = "ghcr.io/ggml-org/llama.cpp:server-cuda"
-	base    = "http://127.0.0.1:8080"
+	version = "0.3.0"
+
+	port  = 8080
+	alias = "vast-model"
+	image = "ghcr.io/ggml-org/llama.cpp:server-cuda"
+	base  = "http://127.0.0.1:8080"
 )
 
 var (

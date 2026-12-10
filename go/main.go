@@ -15,7 +15,11 @@ import (
 
 const usage = `rayo %s
 
+  rayo                                asistente paso a paso (lo mas facil)
+  rayo setup | doctor | search TEXTO  configuracion inicial, revision, buscar modelos
   rayo up MODELO[:CUANT] [opciones]   crea la GPU, abre el tunel y configura tu cliente
+  rayo comfy [--kind image|video|audio] ComfyUI para imagen, video y audio; rayo pull trae resultados
+  rayo update | uninstall             actualizar o desinstalar
   rayo status | logs | down           ver, leer logs, apagar y ver cuanto costo
   rayo reconnect                      reabre el tunel SSH
   rayo connect CLIENTE...             configura opencode, hermes, openclaw (claude/aider: rayo run)
@@ -28,7 +32,7 @@ Opciones de up: --ctx N --max-price USD --vram GB --idle-min N --cpu-moe --unver
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Printf(usage, version)
+		wizard()
 		return
 	}
 	cmd, args := os.Args[1], os.Args[2:]
@@ -71,8 +75,22 @@ func main() {
 		}
 	case "run":
 		cmdRun(args)
+	case "setup":
+		cmdSetup()
+	case "doctor":
+		cmdDoctor(false)
+	case "search":
+		cmdSearch(args)
+	case "comfy":
+		cmdComfy(args)
+	case "pull":
+		cmdPull(args, false)
+	case "update":
+		cmdUpdate()
+	case "uninstall":
+		cmdUninstall()
 	default:
-		die("comando desconocido: %s (prueba `rayo --help`). El asistente, comfy, setup y doctor siguen en la version Python.", cmd)
+		die("comando desconocido: %s (prueba `rayo --help`). ", cmd)
 	}
 }
 
@@ -109,34 +127,48 @@ func cmdUp(args []string) {
 	dry := fs.Bool("dry-run", false, "solo mostrar oferta")
 	pos := parseFlags(fs, args)
 	if len(pos) == 0 {
-		die("indica el modelo: rayo up usuario/modelo-GGUF:Q4_K_M  (para el asistente interactivo usa la version Python)")
+		wizard()
+		return
 	}
-	model := pos[0]
+	o := &upOpts{Provider: *prov, SSH: *sshT, Price: *priceF, Client: *client, Ctx: *ctx, MaxPrice: *maxPrice,
+		VRAM: *vram, Unverified: *unver, Idle: *idle, CPUMoe: *cpuMoe, Yes: *yes, Dry: *dry}
+	runUp(pos[0], o)
+}
+
+type upOpts struct {
+	Provider, SSH, Client string
+	Price, MaxPrice, VRAM float64
+	Ctx, Idle             int
+	Unverified, CPUMoe    bool
+	Yes, Dry              bool
+}
+
+func runUp(model string, o *upOpts) {
 	repo, quant, _ := strings.Cut(model, ":")
 	if quant == "" {
 		quant = "Q4_K_M"
 	}
-	if loadState() != nil && !*dry {
+	if loadState() != nil && !o.Dry {
 		die("ya hay una instancia activa. Usa `rayo status` o `rayo down` primero.")
 	}
 
 	var size, need, ram float64
-	if *vram > 0 {
-		need = *vram
+	if o.VRAM > 0 {
+		need = o.VRAM
 	} else {
 		sz, err := modelSizeGB(repo, quant)
 		if err != nil {
 			die("%v  (puedes forzar con --vram GB)", err)
 		}
-		size, need = sz, neededVRAM(sz, *ctx)
+		size, need = sz, neededVRAM(sz, o.Ctx)
 		fmt.Printf("modelo ~ %.1f GB -> VRAM estimada %.0f GB\n", size, need)
 	}
-	if *cpuMoe {
+	if o.CPUMoe {
 		if size == 0 {
 			die("--cpu-moe necesita conocer el tamano del modelo; no lo combines con --vram")
 		}
 		ram = size*1.15 + 8
-		need = 6 + float64(*ctx)/32768*3
+		need = 6 + float64(o.Ctx)/32768*3
 		fmt.Printf("--cpu-moe: expertos en RAM (>=%.0f GB de RAM del host), GPU ~ %.0f GB.\n", ram, need)
 	}
 	if size == 0 {
@@ -147,31 +179,31 @@ func cmdUp(args []string) {
 	var price float64
 	var offerID int
 	var label string
-	autodestroy := *prov == "vast"
-	switch *prov {
+	autodestroy := o.Provider == "vast"
+	switch o.Provider {
 	case "vast":
-		o, err := findOffer(need, *maxPrice, !*unver, disk, ram)
+		of, err := findOffer(need, o.MaxPrice, !o.Unverified, disk, ram, 12.4, 0)
 		if err != nil {
 			die("%v", err)
 		}
-		if o == nil {
-			die("no hay ofertas <= $%.2f/h con %.0f GB de VRAM. Sube --max-price, baja --ctx, usa otra cuantizacion o prueba --cpu-moe.", *maxPrice, need)
+		if of == nil {
+			die("no hay ofertas <= $%.2f/h con %.0f GB de VRAM. Sube --max-price, baja --ctx, usa otra cuantizacion o prueba --cpu-moe.", o.MaxPrice, need)
 		}
-		offerID, price, label = o.ID, o.Price, fmt.Sprintf("%dx %s", o.NumGPUs, o.GPUName)
+		offerID, price, label = of.ID, of.Price, fmt.Sprintf("%dx %s", of.NumGPUs, of.GPUName)
 	case "ssh":
-		if *sshT == "" {
+		if o.SSH == "" {
 			die("--provider ssh requiere --ssh usuario@host[:puerto]")
 		}
-		price, label = *priceF, "maquina propia "+*sshT
+		price, label = o.Price, "maquina propia "+o.SSH
 	default:
-		die("proveedor desconocido: %s", *prov)
+		die("proveedor desconocido: %s", o.Provider)
 	}
-	fmt.Printf("[%s] %s a $%.2f/h (~ $%.2f por 2 h de uso)\n", *prov, label, price, price*2)
-	if *dry {
+	fmt.Printf("[%s] %s a $%.2f/h (~ $%.2f por 2 h de uso)\n", o.Provider, label, price, price*2)
+	if o.Dry {
 		fmt.Println("--dry-run: no se creo nada.")
 		return
 	}
-	if !*yes && isTTY() {
+	if !o.Yes && isTTY() {
 		fmt.Print("Crear la GPU y empezar a pagar? [S/n]: ")
 		var ans string
 		fmt.Scanln(&ans)
@@ -181,16 +213,16 @@ func cmdUp(args []string) {
 		}
 	}
 
-	st := &State{Provider: *prov, Model: model, Ctx: *ctx, Price: price, T0: now()}
-	if *prov == "vast" {
-		id, err := createInstance(offerID, onstartScript(repo, quant, *ctx, *cpuMoe, *idle), "rayo", disk)
+	st := &State{Provider: o.Provider, Model: model, Ctx: o.Ctx, Price: price, T0: now()}
+	if o.Provider == "vast" {
+		id, err := createInstance(offerID, image, onstartScript(repo, quant, o.Ctx, o.CPUMoe, o.Idle), "rayo", disk)
 		if err != nil {
 			die("no se creo la instancia: %v", err)
 		}
 		st.Ref = map[string]any{"id": id}
 	} else {
-		user, host, p := parseSSH(*sshT)
-		if err := dockerRun(user, host, p, repo, quant, *ctx, *cpuMoe); err != nil {
+		user, host, p := parseSSH(o.SSH)
+		if err := dockerRun(user, host, p, repo, quant, o.Ctx, o.CPUMoe); err != nil {
 			die("%v", err)
 		}
 		st.Ref = map[string]any{"user": user, "host": host, "port": p}
@@ -237,11 +269,11 @@ func cmdUp(args []string) {
 	}
 	sec, cost := sessionCost(st, 0)
 	fmt.Printf("\nListo en %s (ya van ~$%.2f; la descarga del modelo tambien cuenta).\n", elapsed(sec), cost)
-	for _, c := range strings.Split(*client, ",") {
-		applyClient(strings.TrimSpace(c), filepath.Base(repo), *ctx)
+	for _, c := range strings.Split(o.Client, ",") {
+		applyClient(strings.TrimSpace(c), filepath.Base(repo), o.Ctx)
 	}
-	if autodestroy && *idle > 0 {
-		fmt.Printf("Cuesta $%.2f/h. Se autodestruye tras %d min sin uso.\n", price, *idle)
+	if autodestroy && o.Idle > 0 {
+		fmt.Printf("Cuesta $%.2f/h. Se autodestruye tras %d min sin uso.\n", price, o.Idle)
 	} else {
 		fmt.Printf("Cuesta $%.2f/h. Este proveedor NO se apaga solo: cuando termines, `rayo down` y apaga la maquina.\n", price)
 	}

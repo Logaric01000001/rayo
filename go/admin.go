@@ -6,12 +6,50 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 )
 
 const releaseBase = "https://github.com/Logaric01000001/rayo/releases/latest/download/"
+
+const repoURL = "https://github.com/Logaric01000001/rayo"
+
+// updateFromSource compila la ultima version desde el codigo cuando no hay release publicado.
+func updateFromSource(exe string) bool {
+	if _, err := exec.LookPath("go"); err != nil {
+		return false
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return false
+	}
+	fmt.Println("No hay release publicado; compilando desde el codigo (tarda ~30 s)...")
+	tmp, err := os.MkdirTemp("", "rayo-src")
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(tmp)
+	if out, err := exec.Command("git", "clone", "-q", "--depth", "1", repoURL, tmp).CombinedOutput(); err != nil {
+		fmt.Println("git clone fallo:", strings.TrimSpace(string(out)))
+		return false
+	}
+	newExe := exe + ".new"
+	c := exec.Command("go", "build", "-ldflags=-s -w", "-o", newExe, ".")
+	c.Dir = filepath.Join(tmp, "go")
+	c.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := c.CombinedOutput(); err != nil {
+		fmt.Println("la compilacion fallo:", strings.TrimSpace(string(out)))
+		os.Remove(newExe)
+		return false
+	}
+	if err := os.Rename(newExe, exe); err != nil {
+		fmt.Println("no pude reemplazar el ejecutable:", err)
+		os.Remove(newExe)
+		return false
+	}
+	return true
+}
 
 func cmdUpdate() {
 	exe, err := os.Executable()
@@ -25,7 +63,11 @@ func cmdUpdate() {
 	fmt.Println("Descargando la ultima version...")
 	resp, err := http.Get(releaseBase + name)
 	if err != nil || resp.StatusCode != 200 {
-		die("no pude descargar %s (hay un release publicado en GitHub?)", releaseBase+name)
+		if updateFromSource(exe) {
+			fmt.Println("Listo. Ejecuta `rayo --version` para ver la version.")
+			return
+		}
+		die("no pude descargar %s y tampoco compilar desde el codigo (hace falta `go` y `git`). Reinstala con el instalador de una linea del README.", releaseBase+name)
 	}
 	defer resp.Body.Close()
 	tmp := exe + ".new"

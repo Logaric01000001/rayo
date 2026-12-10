@@ -231,17 +231,28 @@ func cmdSearch(args []string) {
 }
 
 func menuActivo(s *State) {
-	i, _ := pick(fmt.Sprintf("Ya tienes una GPU activa (%s). Que quieres hacer?", s.Model),
-		[]string{"Ver estado y gasto", "Conectar un agente de codigo", "Apagarla y dejar de pagar", "Salir"}, 1, false)
+	opts := []string{"Continuar y conectar (espera a que el modelo cargue y configura tu agente)",
+		"Ver estado y gasto", "Conectar otro agente de codigo", "Apagarla y dejar de pagar", "Salir"}
+	def := 2
+	if !apiReady(s.Port, s.Path) {
+		def = 1
+	}
+	i, _ := pick(fmt.Sprintf("Ya tienes una GPU activa (%s). Que quieres hacer?", s.Model), opts, def, false)
 	switch i {
 	case 0:
-		cmdStatus()
+		if s.App == "comfyui" {
+			cmdReconnect()
+		} else {
+			finishUp(s)
+		}
 	case 1:
+		cmdStatus()
+	case 2:
 		c, err := pick("Que agente?", clientList, 1, true)
 		if err == nil {
 			applyClient(clientList[c], filepath.Base(strings.Split(s.Model, ":")[0]), s.Ctx)
 		}
-	case 2:
+	case 3:
 		cmdDown()
 	}
 }

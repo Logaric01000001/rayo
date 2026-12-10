@@ -185,7 +185,6 @@ func runUp(model string, o *upOpts) {
 	var price float64
 	var offerID int
 	var label string
-	autodestroy := o.Provider == "vast"
 	switch o.Provider {
 	case "vast":
 		of, err := findOffer(need, o.MaxPrice, !o.Unverified, disk, ram, 12.4, 0)
@@ -233,20 +232,25 @@ func runUp(model string, o *upOpts) {
 		}
 		st.Ref = map[string]any{"user": user, "host": host, "port": p}
 	}
+	st.Client, st.Idle = o.Client, o.Idle
 	saveState(st)
-	fmt.Println("instancia creada. Esperando a que arranque...")
+	fmt.Println("instancia creada.")
+	finishUp(st)
+}
 
+// finishUp espera a la instancia, abre el tunel, espera a que el modelo cargue y configura los clientes.
+// Se puede repetir sin riesgo: `rayo` -> "Continuar" vuelve a llamarla si cortaste con Ctrl+C.
+func finishUp(st *State) {
+	repo, _, _ := strings.Cut(st.Model, ":")
+	fmt.Println("Esperando a que arranque... (Ctrl+C para salir sin apagar la GPU; luego `rayo` y elige Continuar)")
 	ep := waitInstance(st, port)
 	fmt.Printf("tunel abierto -> localhost:%d. Descargando/cargando el modelo (puede tardar varios minutos)...\n", port)
 
 	t := time.Now()
 	seen := ""
-	for ready := false; !ready; {
+	for !apiReady(port, "") {
 		if time.Since(t) > 25*time.Minute {
 			die("el modelo no respondio. Mira `rayo logs` (llama.cpp aun no soporta esta arquitectura?).")
-		}
-		if apiReady(port, "") {
-			break
 		}
 		for _, l := range reverse(strings.Split(remoteLog(ep, 12), "\n")) {
 			l = strings.TrimSpace(l)
@@ -264,13 +268,17 @@ func runUp(model string, o *upOpts) {
 	}
 	sec, cost := sessionCost(st, 0)
 	fmt.Printf("\nListo en %s (ya van ~$%.2f; la descarga del modelo tambien cuenta).\n", elapsed(sec), cost)
-	for _, c := range strings.Split(o.Client, ",") {
-		applyClient(strings.TrimSpace(c), filepath.Base(repo), o.Ctx)
+	client := st.Client
+	if client == "" {
+		client = "opencode"
 	}
-	if autodestroy && o.Idle > 0 {
-		fmt.Printf("Cuesta $%.2f/h. Se autodestruye tras %d min sin uso.\n", price, o.Idle)
+	for _, c := range strings.Split(client, ",") {
+		applyClient(strings.TrimSpace(c), filepath.Base(repo), st.Ctx)
+	}
+	if st.Provider == "vast" && st.Idle > 0 {
+		fmt.Printf("Cuesta $%.2f/h. Se autodestruye tras %d min sin uso.\n", st.Price, st.Idle)
 	} else {
-		fmt.Printf("Cuesta $%.2f/h. Este proveedor NO se apaga solo: cuando termines, `rayo down` y apaga la maquina.\n", price)
+		fmt.Printf("Cuesta $%.2f/h. No se apaga solo: cuando termines, `rayo down`.\n", st.Price)
 	}
 }
 
@@ -511,7 +519,8 @@ func waitInstance(st *State, fwd int) *endpoint {
 	signal.Notify(sig, os.Interrupt)
 	go func() {
 		<-sig
-		fmt.Println("\nInterrumpido. La GPU sigue encendida y cobrando: apagala con `rayo down`.")
+		fmt.Println("\nInterrumpido. La GPU sigue encendida y cobrando.")
+		fmt.Println("  Para seguir: `rayo` y elige Continuar.   Para apagarla: `rayo down`.")
 		os.Exit(130)
 	}()
 	t, last := time.Now(), ""
@@ -538,6 +547,10 @@ func waitInstance(st *State, fwd int) *endpoint {
 			d := int(time.Since(t).Seconds())
 			fmt.Printf("  [%02d:%02d] estado de la instancia: %s\n", d/60, d%60, status)
 			last = status
+		}
+		if int(time.Since(t).Seconds())%30 < 5 && time.Since(t) > 20*time.Second && status == last && status != "running" {
+			d := int(time.Since(t).Seconds())
+			fmt.Printf("  [%02d:%02d] sigue esperando (%s)...\n", d/60, d%60, status)
 		}
 		if !warned && time.Since(t) > 6*time.Minute {
 			warned = true

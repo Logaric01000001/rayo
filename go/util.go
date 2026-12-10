@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	version = "0.3.1"
+	version = "0.3.2"
 
 	port  = 8080
 	alias = "vast-model"
@@ -41,6 +41,8 @@ type State struct {
 	Port     int                        `json:"port,omitempty"`
 	Path     string                     `json:"path,omitempty"`
 	App      string                     `json:"app,omitempty"`
+	Client   string                     `json:"client,omitempty"`
+	Idle     int                        `json:"idle,omitempty"`
 	Extra    map[string]json.RawMessage `json:"-"`
 }
 

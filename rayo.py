@@ -255,7 +255,7 @@ class Vast:
 
     def endpoint(self, inst_ref):
         inst = None
-        d = vast_api("GET", f"/instances/{inst_ref['id']}/")
+        d = vast_api("GET", f"/instances/{inst_ref['id']}/?owner=me")
         if isinstance(d, dict):
             inst = d.get("instances") if isinstance(d.get("instances"), dict) else (d if d.get("id") else None)
         if not inst:

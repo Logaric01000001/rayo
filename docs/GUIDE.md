@@ -143,6 +143,8 @@ Vast account, and `pipx uninstall vastai`.
 | Tunnel does not open | Check that `rayo setup` uploaded your SSH key; upload it manually in your Vast account if needed |
 | Model does not answer after ~25 min | `rayo logs`. It may be an architecture llama.cpp does not support yet, or an unusual repo; try another quantization or repo |
 | OpenCode does not show the model | `rayo connect opencode`, and check `curl http://127.0.0.1:8080/v1/models` |
+| Hermes or another agent says the conversation is too long | The server context is too small. Start with `--ctx 65536` or more and run `rayo connect hermes` (it tells Hermes the real context). Meanwhile use `/new` or `/compress` in Hermes |
+| OpenCode refuses requests even with an abliterated model | OpenCode adds its own system prompt with refusal rules. Use the `rayo` agent (Tab in OpenCode), which ships a short prompt without them; `rayo connect opencode` creates it |
 | Connection dropped | `rayo reconnect` |
 | Cost doubts | `rayo status` and the Vast dashboard |
 

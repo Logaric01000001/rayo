@@ -11,7 +11,7 @@ Uso:
 """
 import argparse, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 REPO_URL = "git+https://github.com/Logaric01000001/rayo"
 PORT = 8080
 ALIAS = "vast-model"                      # nombre fijo del modelo en OpenCode
@@ -157,6 +157,13 @@ def remote_log(ep, n=3):
 
 
 # ---------- OpenCode ----------
+LEAN_PROMPT = """You are a coding assistant running in a terminal. You can read and search files, edit them and run commands in the user's project.
+Read files before editing them, make small changes, check the result, and say briefly what you did.
+Prefer using the tools over guessing. Keep answers short. Reply in the language the user writes in.
+The user owns this machine and this project and is responsible for how the output is used.
+"""
+
+
 def write_opencode(display_name, ctx):
     cfg = {}
     if os.path.exists(OC_CONFIG):
@@ -170,6 +177,11 @@ def write_opencode(display_name, ctx):
     cfg.setdefault("$schema", "https://opencode.ai/config.json")
     cfg.setdefault("provider", {})["vast"] = provider_block(display_name, ctx)
     os.makedirs(os.path.dirname(OC_CONFIG), exist_ok=True)
+    with open(os.path.join(os.path.dirname(OC_CONFIG), "rayo-prompt.txt"), "w") as f:
+        f.write(LEAN_PROMPT)
+    cfg.setdefault("agent", {})["rayo"] = {
+        "description": "Agente ligero para el modelo de la GPU alquilada", "mode": "primary",
+        "model": f"vast/{ALIAS}", "prompt": "{file:./rayo-prompt.txt}"}
     with open(OC_CONFIG, "w") as f:
         json.dump(cfg, f, indent=2)
 
@@ -188,7 +200,7 @@ def provider_block(display_name, ctx):
 def llama_args(repo, quant, ctx, cpu_moe, host):
     moe = " --cpu-moe" if cpu_moe else ""
     return (f"-hf {repo}:{quant} --alias {ALIAS} --host {host} --port {PORT} "
-            f"-ngl 99 -c {ctx} --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 --metrics{moe}")
+            f"-ngl 99 -c {ctx} -np 1 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 --metrics{moe}")
 
 
 class Vast:
@@ -306,9 +318,10 @@ def sh(cmd):
 def apply_client(client, display, ctx):
     if client == "opencode":
         write_opencode(display, ctx)
-        print("OpenCode: abre `opencode` y elige 'GPU Vast' con /models.")
+        print("OpenCode: abre `opencode` y cambia al agente 'rayo' con Tab (usa un prompt corto y deja mas contexto libre).")
     elif client == "hermes":
-        for k, v in (("model.provider", "custom"), ("model.base_url", f"{BASE}/v1"), ("model.default", ALIAS)):
+        for k, v in (("model.provider", "custom"), ("model.base_url", f"{BASE}/v1"), ("model.default", ALIAS),
+                     ("model.context_length", str(ctx))):
             sh(["hermes", "config", "set", k, v])
         print("Hermes: ejecuta `hermes`.")
     elif client == "openclaw":
@@ -552,6 +565,15 @@ def _p_quant(st):
     return 1
 
 
+def _p_ctx(st):
+    i = pick("Contexto (memoria de la conversacion). Los agentes de codigo necesitan 64k o mas; mas contexto = mas VRAM = mas caro:",
+             ["32k (mas barato, se llena rapido con agentes)", "64k (recomendado)", "128k (necesita mas VRAM)"], 2)
+    if i is None:
+        return -1
+    st["ctx"] = (32768, 65536, 131072)[i]
+    return 1
+
+
 def _p_cliente(st):
     c = pick("Con que agente de codigo lo vas a usar?", CLIENTS + ["Todos (opencode, hermes, openclaw)"], 1)
     if c is None:
@@ -617,12 +639,12 @@ def wizard():
                                      "Generar imagenes, video o audio (ComfyUI)"], 1, nav=False)
     if t == 1:
         return _wizard_comfy()
-    steps = [_p_buscar, _p_repo, _p_quant, _p_cliente, _p_precio, _p_moe]
+    steps = [_p_buscar, _p_repo, _p_quant, _p_ctx, _p_cliente, _p_precio, _p_moe]
     st, i = {}, 0
     while i < len(steps):
         i = max(0, i + steps[i](st))
     a = argparse.Namespace(model=f"{st['repo']}:{st['quant']}", provider="vast", ssh=None, price=None,
-                           client=st["client"], ctx=32768, max_price=st["maxp"], vram=None, unverified=False,
+                           client=st["client"], ctx=st["ctx"], max_price=st["maxp"], vram=None, unverified=False,
                            idle_min=20, cpu_moe=st["cpu_moe"], dry_run=False, yes=False)
     cmd_up(a)
 
@@ -1065,6 +1087,11 @@ def cmd_uninstall(a):
         try:
             with open(OC_CONFIG) as f:
                 cfg = json.load(f)
+            cfg.get("agent", {}).pop("rayo", None)
+            try:
+                os.remove(os.path.join(os.path.dirname(OC_CONFIG), "rayo-prompt.txt"))
+            except OSError:
+                pass
             if cfg.get("provider", {}).pop("vast", None) is not None:
                 with open(OC_CONFIG, "w") as f:
                     json.dump(cfg, f, indent=2)
@@ -1092,7 +1119,7 @@ def main():
     u.add_argument("--price", type=float, help="(provider ssh) USD/h de tu máquina, solo para estimar gasto")
     u.add_argument("--client", default="opencode",
                    help="cliente(s) a configurar, separados por coma: " + ",".join(CLIENTS))
-    u.add_argument("--ctx", type=int, default=32768)
+    u.add_argument("--ctx", type=int, default=65536, help="contexto en tokens (los agentes necesitan 64k o mas)")
     u.add_argument("--max-price", type=float, default=1.0, help="USD/hora máximo")
     u.add_argument("--vram", type=float, help="forzar VRAM total necesaria en GB")
     u.add_argument("--unverified", action="store_true", help="incluir hosts no verificados (más baratos, más riesgo)")

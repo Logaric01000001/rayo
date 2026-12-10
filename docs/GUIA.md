@@ -144,6 +144,8 @@ SSH en la cuenta de Vast, y `pipx uninstall vastai`.
 | El tunel no abre | Verifica que `rayo setup` subio tu clave SSH; subela a mano en tu cuenta de Vast si hace falta |
 | El modelo no responde tras ~25 min | `rayo logs`. Puede ser una arquitectura que llama.cpp aun no soporta, o un repo con archivos raros; prueba otra cuantizacion u otro repo |
 | OpenCode no muestra el modelo | `rayo connect opencode`, y comprueba `curl http://127.0.0.1:8080/v1/models` |
+| Hermes u otro agente dice que la conversacion es demasiado larga | El servidor tiene poco contexto. Levanta con `--ctx 65536` o mas y corre `rayo connect hermes` (le dice a Hermes el contexto real). Mientras tanto, `/new` o `/compress` en Hermes |
+| OpenCode rechaza peticiones aunque el modelo sea abliterated | OpenCode agrega su propio prompt de sistema con reglas de rechazo. Usa el agente `rayo` (Tab en OpenCode), que trae un prompt corto sin esas reglas; `rayo connect opencode` lo crea |
 | Se cayo la conexion | `rayo reconnect` |
 | Dudas sobre el gasto | `rayo status` y el panel de Vast |
 

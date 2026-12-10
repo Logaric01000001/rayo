@@ -28,17 +28,48 @@ func closeTunnel() {
 }
 
 func openTunnel(host, port, user string, fwd int) bool {
+	ok, _ := openTunnelErr(host, port, user, fwd)
+	return ok
+}
+
+// openTunnelErr abre siempre el tunel en 127.0.0.1 y, si hay --bind, tambien en esa direccion.
+// Si la direccion extra falla, deja al menos el tunel local y devuelve el motivo.
+func openTunnelErr(host, port, user string, fwd int) (bool, string) {
 	if fwd == 0 {
 		fwd = port0()
 	}
 	os.MkdirAll(stateDir, 0o755)
 	closeTunnel()
-	c := exec.Command("ssh", "-M", "-S", sockPth, "-f", "-N", "-p", port,
-		"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/dev/null",
-		"-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes",
-		"-L", fmt.Sprintf("%s%d:127.0.0.1:%d", bindPrefix(), fwd, fwd), user+"@"+host)
-	c.WaitDelay = 8 * time.Second
-	return c.Run() == nil
+	try := func(extra string) (bool, string) {
+		args := []string{"-M", "-S", sockPth, "-f", "-N", "-p", port,
+			"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/dev/null",
+			"-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes",
+			"-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", fwd, fwd)}
+		if extra != "" {
+			args = append(args, "-L", fmt.Sprintf("%s:%d:127.0.0.1:%d", extra, fwd, fwd))
+		}
+		c := exec.Command("ssh", append(args, user+"@"+host)...)
+		c.WaitDelay = 8 * time.Second
+		var eb bytes.Buffer
+		c.Stderr = &eb
+		err := c.Run()
+		return err == nil, strings.TrimSpace(eb.String())
+	}
+	bind := ""
+	if s := loadState(); s != nil {
+		bind = s.Bind
+	}
+	if ok, msg := try(bind); ok {
+		return true, ""
+	} else if bind != "" {
+		closeTunnel()
+		if ok2, _ := try(""); ok2 {
+			return true, "no pude abrir el tunel en " + bind + " (" + truncate(msg, 160) + "); queda solo en 127.0.0.1"
+		}
+		return false, msg
+	} else {
+		return false, msg
+	}
 }
 
 func port0() int { return port }
@@ -197,12 +228,4 @@ func resolveModel(repo, quant string) (string, float64, error) {
 
 func neededVRAM(sizeGB float64, ctx int) float64 {
 	return sizeGB*1.08 + 2 + float64(ctx)/32768*3
-}
-
-// bindPrefix devuelve "DIRECCION:" si el usuario pidio exponer el tunel a otra interfaz (p. ej. la de Docker).
-func bindPrefix() string {
-	if s := loadState(); s != nil && s.Bind != "" {
-		return s.Bind + ":"
-	}
-	return ""
 }

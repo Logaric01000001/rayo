@@ -461,8 +461,12 @@ func cmdReconnect() {
 	if fwd == 0 {
 		fwd = port
 	}
-	if !openTunnel(ep.Host, ep.Port, ep.User, fwd) {
-		die("no pude abrir el tunel SSH.")
+	ok, msg := openTunnelErr(ep.Host, ep.Port, ep.User, fwd)
+	if !ok {
+		die("no pude abrir el tunel SSH: %s", msg)
+	}
+	if msg != "" {
+		fmt.Println("Aviso:", msg)
 	}
 	if apiReady(fwd, s.Path) {
 		fmt.Printf("tunel abierto en localhost:%d. Lista.\n", fwd)

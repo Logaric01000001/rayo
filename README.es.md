@@ -1,4 +1,4 @@
-# Rayo ⚡
+# Rayo
 
 Corre **cualquier modelo GGUF** en una GPU alquilada barata ([Vast.ai](https://vast.ai)) y
 conéctalo a [OpenCode](https://opencode.ai) con un solo comando. Sin SSH manual, sin editar

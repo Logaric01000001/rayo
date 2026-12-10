@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""rayo: levanta un modelo GGUF cualquiera en una GPU de Vast.ai y lo conecta a OpenCode.
+"""rayo: corre un modelo GGUF en una GPU alquilada y lo conecta a tu agente de codigo.
 
-  rayo up  <repo-HF>[:cuantizacion] [--ctx 32768] [--max-price 1.0] [--vram GB] [--unverified]
-  rayo status
-  rayo logs
-  rayo down
-  rayo env     # variables OpenAI-compatibles para otros clientes (aider, scripts...)
-
-Requisitos en tu PC: python3, ssh, `vastai` (pipx install vastai) con la API key puesta
-(`vastai set api-key XXXX`) y tu clave SSH subida a Vast (https://cloud.vast.ai/manage-keys/).
+Uso:
+  rayo setup                 configuracion inicial (una vez)
+  rayo                       asistente paso a paso
+  rayo up <repo-HF>[:quant]  levanta un modelo (ver `rayo up -h`)
+  rayo connect <cliente>     configura opencode, hermes u openclaw
+  rayo run <cliente>         lanza claude, aider o cualquier comando apuntando a la GPU
+  rayo status | logs | down | env | doctor | search
 """
 import argparse, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
@@ -290,7 +289,7 @@ def sh(cmd):
     if shutil.which(cmd[0]):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"! `{' '.join(cmd[:3])}…` falló: {(r.stderr or r.stdout).strip()[:200]}")
+            print(f"! `{' '.join(cmd[:3])}...` falló: {(r.stderr or r.stdout).strip()[:200]}")
         return r.returncode == 0
     print("  (no encontré `%s`; ejecuta esto a mano)  %s" % (cmd[0], " ".join(repr(c) if " " in c else c for c in cmd)))
     return False
@@ -299,7 +298,7 @@ def sh(cmd):
 def apply_client(client, display, ctx):
     if client == "opencode":
         write_opencode(display, ctx)
-        print("OpenCode: abre `opencode` y elige «GPU Vast» con /models.")
+        print("OpenCode: abre `opencode` y elige 'GPU Vast' con /models.")
     elif client == "hermes":
         for k, v in (("model.provider", "custom"), ("model.base_url", f"{BASE}/v1"), ("model.default", ALIAS)):
             sh(["hermes", "config", "set", k, v])
@@ -313,7 +312,7 @@ def apply_client(client, display, ctx):
         sh(["openclaw", "config", "set", "agents.defaults.model.primary", f"rayo/{ALIAS}"])
         print("OpenClaw: usa el modelo rayo/%s." % ALIAS)
     elif client in ("claude", "aider"):
-        print(f"{client}: no guarda configuración; lánzalo así →  rayo run {client}")
+        print(f"{client}: no guarda configuración; lánzalo así ->  rayo run {client}")
     else:
         die(f"cliente desconocido: {client}. Opciones: {', '.join(CLIENTS)}")
 
@@ -403,7 +402,7 @@ def cmd_doctor(a=None, quiet=False):
         nonlocal ok
         ok = ok and good
         if not quiet or not good:
-            print(("  ✓ " if good else "  ✗ ") + msg + (f"\n      → {fix}" if fix and not good else ""))
+            print(("  [ok]    " if good else "  [falta] ") + msg + (f"\n      -> {fix}" if fix and not good else ""))
 
     line(have("ssh"), "ssh instalado", "instala OpenSSH (en Arch: sudo pacman -S openssh)")
     line(have("vastai"), "CLI de Vast.ai instalado", "pipx install vastai   (o reinstala rayo con pipx)")
@@ -417,12 +416,12 @@ def cmd_doctor(a=None, quiet=False):
     except Exception:
         line(False, "conexión a Hugging Face", "revisa tu internet")
     agents = [c for c in ("opencode", "claude", "hermes", "openclaw", "aider") if have(c)]
-    print(f"  • agentes de código detectados: {', '.join(agents) if agents else 'ninguno (instala alguno, p. ej. OpenCode)'}")
+    print(f"  - agentes de código detectados: {', '.join(agents) if agents else 'ninguno (instala alguno, p. ej. OpenCode)'}")
     return ok
 
 
 def cmd_setup(a=None):
-    print("\n⚡ Rayo — configuración inicial (solo una vez)\n")
+    print("\nRayo: configuración inicial (solo una vez)\n")
     if not have("ssh"):
         die("falta `ssh`. Instálalo (Arch: sudo pacman -S openssh) y vuelve a correr `rayo setup`.")
     if not have("vastai"):
@@ -437,7 +436,7 @@ def cmd_setup(a=None):
         die("no pude guardar la clave: " + (r.stderr or r.stdout).strip()[:200])
     keyfile = os.path.expanduser("~/.ssh/id_ed25519")
     if not os.path.exists(keyfile + ".pub") and not os.path.exists(os.path.expanduser("~/.ssh/id_rsa.pub")):
-        print("\nCreando tu clave SSH…")
+        print("\nCreando tu clave SSH...")
         os.makedirs(os.path.dirname(keyfile), mode=0o700, exist_ok=True)
         subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", keyfile, "-q"], check=False)
     pubpath = keyfile + ".pub" if os.path.exists(keyfile + ".pub") else os.path.expanduser("~/.ssh/id_rsa.pub")
@@ -446,9 +445,9 @@ def cmd_setup(a=None):
     r = subprocess.run(["vastai", "create", "ssh-key", pubkey], capture_output=True, text=True)
     print("Clave SSH subida a Vast." if r.returncode == 0 else
           "Aviso: no pude subir la clave SSH sola (quizá ya estaba). Si falla el túnel, súbela en tu cuenta de Vast.")
-    print("\nRevisando…")
+    print("\nRevisando...")
     good = cmd_doctor()
-    print("\n" + ("✅ Todo listo. Escribe `rayo` y sigue las preguntas." if good else "Arregla lo marcado con ✗ y corre `rayo doctor`."))
+    print("\n" + ("Todo listo. Escribe `rayo` y sigue las preguntas." if good else "Arregla lo marcado con [falta] y corre `rayo doctor`."))
 
 
 def cmd_search(a):
@@ -457,7 +456,7 @@ def cmd_search(a):
     except Exception as e:
         die(f"no pude buscar en Hugging Face: {e}")
     if not res:
-        die("sin resultados. Prueba con otras palabras (ej. «qwen abliterated»).")
+        die("sin resultados. Prueba con otras palabras (ej. 'qwen abliterated').")
     for r in res:
         print(f"{r['id']:<60} {r.get('downloads', 0):>9,} descargas")
     print("\nUsa:  rayo up <nombre-del-repo>")
@@ -465,7 +464,7 @@ def cmd_search(a):
 
 def wizard():
     """Asistente paso a paso: no hace falta saber nada de antemano."""
-    print("\n⚡ Rayo — corre cualquier modelo en una GPU barata y conéctalo a tu agente de código\n")
+    print("\nRayo: corre cualquier modelo en una GPU barata y conéctalo a tu agente de código\n")
     s = load_state()
     if s:
         i = pick(f"Ya tienes una GPU activa ({s['model']}). ¿Qué quieres hacer?",
@@ -555,21 +554,21 @@ def cmd_up(a):
         if err:
             die(err + "  (puedes forzar con --vram GB)")
         need = needed_vram(size, a.ctx)
-        print(f"modelo ≈ {size:.1f} GB → VRAM estimada {need:.0f} GB")
+        print(f"modelo ~ {size:.1f} GB -> VRAM estimada {need:.0f} GB")
     ram = 0
     if a.cpu_moe:
         if size is None:
             die("--cpu-moe necesita conocer el tamaño del modelo; no lo combines con --vram")
         ram = size * 1.15 + 8
         need = 6 + (a.ctx / 32768) * 3
-        print(f"--cpu-moe: expertos en RAM (≥{ram:.0f} GB de RAM del host), GPU ≈ {need:.0f} GB. "
+        print(f"--cpu-moe: expertos en RAM (>={ram:.0f} GB de RAM del host), GPU ~ {need:.0f} GB. "
               "Solo para modelos MoE; es más lento por token.")
     disk = int((size or need) * 1.5) + 30
     offer = prov.search(need, a, disk, ram)
     if not offer:
-        die(f"no hay ofertas ≤ ${a.max_price}/h con {need:.0f} GB de VRAM. Sube --max-price, baja --ctx, "
+        die(f"no hay ofertas <= ${a.max_price}/h con {need:.0f} GB de VRAM. Sube --max-price, baja --ctx, "
             "usa otra cuantización o prueba --cpu-moe (si es MoE).")
-    print(f"[{prov.name}] {offer['label']} a ${offer['price']:.2f}/h (≈ ${offer['price'] * 2:.2f} por 2 h de uso)")
+    print(f"[{prov.name}] {offer['label']} a ${offer['price']:.2f}/h (~ ${offer['price'] * 2:.2f} por 2 h de uso)")
     if a.dry_run:
         print("--dry-run: no se creó nada.")
         return
@@ -581,7 +580,7 @@ def cmd_up(a):
     ref = prov.create(offer, a, repo, quant, disk)
     save_state({"provider": prov.name, "ref": ref, "model": a.model, "ctx": a.ctx,
                 "price": offer["price"], "t0": time.time()})
-    print("instancia creada. Esperando a que arranque…")
+    print("instancia creada. Esperando a que arranque...")
 
     ep = None
     for _ in range(240):
@@ -591,7 +590,7 @@ def cmd_up(a):
         time.sleep(5)
     else:
         die("la instancia no arrancó a tiempo. Revisa `rayo status`; destrúyela con `rayo down`.")
-    print(f"túnel abierto → localhost:{PORT}. Descargando/cargando el modelo (puede tardar varios minutos)…")
+    print(f"túnel abierto -> localhost:{PORT}. Descargando/cargando el modelo (puede tardar varios minutos)...")
 
     t = time.time()
     while time.time() - t < 25 * 60:
@@ -612,7 +611,7 @@ def cmd_up(a):
         print(f"Cuesta ${offer['price']:.2f}/h. Se autodestruye tras {a.idle_min} min sin uso.")
     else:
         print(f"Cuesta ${offer['price']:.2f}/h. Este proveedor NO se apaga solo: cuando termines, `rayo down` y apaga la máquina.")
-    print("Conectar otro cliente:  rayo connect hermes|openclaw|opencode   ·   rayo run claude|aider|-- <comando>")
+    print("Conectar otro cliente:  rayo connect hermes|openclaw|opencode   |   rayo run claude|aider|-- <comando>")
 
 
 def cmd_env(a):
@@ -632,10 +631,10 @@ def cmd_status(a):
         close_tunnel()
         os.remove(STATE)
         print(f"la instancia ya no existe (autodestruida por inactividad o borrada). "
-              f"Gasto estimado ≈ ${hrs * s['price']:.2f}.")
+              f"Gasto estimado ~ ${hrs * s['price']:.2f}.")
         return
-    print(f"[{s['provider']}] {s['model']} · {ep.get('status')}")
-    print(f"tiempo {hrs:.1f} h · ≈ ${hrs * s['price']:.2f} gastados · ${s['price']:.2f}/h")
+    print(f"[{s['provider']}] {s['model']} | {ep.get('status')}")
+    print(f"tiempo {hrs:.1f} h | ~ ${hrs * s['price']:.2f} gastados | ${s['price']:.2f}/h")
     print("API:", "lista" if api_ready() else "no responde (¿túnel caído o modelo cargando?)")
 
 
@@ -658,7 +657,7 @@ def cmd_down(a):
     PROVIDERS[s["provider"]]().destroy(s["ref"])
     os.remove(STATE)
     hrs = (time.time() - s["t0"]) / 3600
-    print(f"listo. ≈ ${hrs * s['price']:.2f} en total.")
+    print(f"listo. ~ ${hrs * s['price']:.2f} en total.")
 
 
 def main():

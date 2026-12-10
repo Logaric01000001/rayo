@@ -1,4 +1,4 @@
-# Rayo ⚡
+# Rayo
 
 Run **any GGUF model** on a cheap rented GPU ([Vast.ai](https://vast.ai)) and plug it into
 [OpenCode](https://opencode.ai) with a single command. No manual SSH, no config editing,

@@ -22,6 +22,8 @@ Running `rayo` with no arguments starts a wizard: search a model by name, pick a
 see the price, confirm. `rayo doctor` tells you in plain words what is missing. `rayo search <words>` finds GGUF models.
 When you are done: `rayo down`.
 
+Full guide (install, update, uninstall, troubleshooting): [docs/GUIDE.md](docs/GUIDE.md) | [docs/GUIA.md](docs/GUIA.md) (Spanish)
+
 ## What `rayo up` does
 
 1. Reads the GGUF size from Hugging Face and estimates the VRAM you need (model + context).
@@ -88,6 +90,8 @@ Tool calling quality depends on the model; abliterated/small models may be weake
 | `rayo connect <client>` | Configure OpenCode / Hermes / OpenClaw for the active GPU |
 | `rayo run <client or -- cmd>` | Launch Claude Code, Aider or any command pointed at the GPU |
 | `rayo env` | Print OpenAI + Anthropic env vars |
+| `rayo reconnect` | Reopen the SSH tunnel |
+| `rayo update` / `rayo uninstall` | Update or remove Rayo |
 | `rayo down` | Close the tunnel and **destroy** the instance (stops billing) |
 
 Options for `up`: `--ctx` (default 32768), `--max-price` USD/h (default 1.0),
@@ -99,7 +103,7 @@ Set `HF_TOKEN` for gated models.
 - GGUF only (llama.cpp). Safetensors/vLLM is not supported yet.
 - Very new architectures need llama.cpp support; if loading fails, check `rayo logs`.
 - The VRAM estimate is approximate. If it is tight, lower `--ctx` or pick a smaller quant.
-- Auto-destroy is untested on real hosts and only exists for the `vast` provider. Always check `rayo status` / your provider panel.
+- Idle auto-destroy only exists for the `vast` provider and has not been verified on real hosts. Always check `rayo status` / your provider panel.
 - Vast.ai hosts are third-party machines: don't send secrets or customer data to them.
 - You are responsible for how you use the models and for following the laws and the terms
   of Vast.ai and of each model's license.
@@ -111,7 +115,7 @@ Set `HF_TOKEN` for gated models.
 - Persistent model cache between sessions
 - Web UI
 
-Status: early (0.1.0), **not yet tested end-to-end on real hosts**. Issues and PRs welcome.
+Status: early (0.1.0), validated in one end-to-end run (Vast.ai + llama.cpp + OpenCode); idle auto-destroy and other providers are still untested. Issues and PRs welcome.
 
 ## License
 

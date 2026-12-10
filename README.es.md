@@ -21,6 +21,8 @@ rayo                                                     # 3. responde unas preg
 Si escribes `rayo` sin nada más, un asistente te deja buscar un modelo por nombre, elegir el tamaño y tu agente de
 código, ver el precio y confirmar. `rayo doctor` te dice qué falta. Al terminar: `rayo down`.
 
+Guia completa (instalar, actualizar, desinstalar, problemas): [docs/GUIA.md](docs/GUIA.md)
+
 ## Instalación
 
 ```bash
@@ -67,7 +69,7 @@ Puedes configurar varios a la vez: `--client opencode,hermes,openclaw`.
 
 ## Límites
 
-- Solo GGUF (llama.cpp). Sin pruebas completas en hosts reales todavía. Proveedores nativos de RunPod, Salad y TensorDock: pendientes.
+- Solo GGUF (llama.cpp). Validado en una corrida completa (Vast.ai + llama.cpp + OpenCode); el apagado por inactividad y otros proveedores aún sin probar. Proveedores nativos de RunPod, Salad y TensorDock: pendientes.
 - Los hosts de Vast son de terceros: no envíes secretos ni datos de clientes.
 - Eres responsable del uso que le des a los modelos y de cumplir la ley y los términos de Vast y de cada modelo.
 

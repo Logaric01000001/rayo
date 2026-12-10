@@ -11,6 +11,8 @@ Uso:
 """
 import argparse, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
+__version__ = "0.1.1"
+REPO_URL = "git+https://github.com/Logaric01000001/rayo"
 PORT = 8080
 ALIAS = "vast-model"                      # nombre fijo del modelo en OpenCode
 IMAGE = "ghcr.io/ggml-org/llama.cpp:server-cuda"   # build reciente de llama.cpp (arquitecturas nuevas)
@@ -742,6 +744,56 @@ def cmd_down(a):
     print(f"listo. ~ ${hrs * s['price']:.2f} en total.")
 
 
+def cmd_update(a):
+    if not have("pipx"):
+        die("actualiza con: pip install --user --upgrade --force-reinstall " + REPO_URL)
+    print("Actualizando Rayo desde GitHub...")
+    r = subprocess.run(["pipx", "install", "--force", REPO_URL])
+    if r.returncode != 0:
+        die("la actualizacion fallo; revisa tu conexion e intenta de nuevo.")
+    print("Listo. Version instalada:")
+    subprocess.run(["rayo", "--version"])
+
+
+def cmd_reconnect(a):
+    s = load_state()
+    if not s:
+        die("no hay GPU activa. Usa `rayo` para crear una.")
+    ep = PROVIDERS[s["provider"]]().endpoint(s["ref"])
+    if not ep or not ep.get("host"):
+        die("la instancia no esta accesible; mira `rayo status`.")
+    if not open_tunnel(ep["host"], ep["port"], ep["user"]):
+        die("no pude abrir el tunel SSH.")
+    print(f"tunel abierto en localhost:{PORT}.", "API lista." if api_ready() else "La API aun no responde.")
+
+
+def cmd_uninstall(a):
+    if load_state():
+        die("tienes una GPU activa. Corre `rayo down` primero para no seguir pagando.")
+    if input("Esto borra el estado de Rayo y su entrada en OpenCode, y desinstala el programa. Continuar? [s/N]: ").strip().lower() not in ("s", "si", "y"):
+        print("Cancelado.")
+        return
+    shutil.rmtree(STATE_DIR, ignore_errors=True)
+    if os.path.exists(OC_CONFIG):
+        try:
+            with open(OC_CONFIG) as f:
+                cfg = json.load(f)
+            if cfg.get("provider", {}).pop("vast", None) is not None:
+                with open(OC_CONFIG, "w") as f:
+                    json.dump(cfg, f, indent=2)
+                print("Quitado el proveedor 'vast' de opencode.json.")
+        except (json.JSONDecodeError, OSError):
+            print(f"No pude editar {OC_CONFIG}; quita a mano el proveedor 'vast'.")
+    print("Pendiente a mano, si lo usaste:")
+    print("  - Hermes:   hermes config set model.provider <otro proveedor>")
+    print("  - OpenClaw: openclaw config unset models.providers.rayo")
+    print("  - Vast:     borra tu API key y tu clave SSH en la cuenta de Vast, y `pipx uninstall vastai` si ya no lo quieres")
+    if have("pipx"):
+        subprocess.run(["pipx", "uninstall", "rayo"])
+    else:
+        print("Desinstala el programa con: pip uninstall rayo")
+
+
 def main():
     p = argparse.ArgumentParser(prog="rayo")
     sub = p.add_subparsers(dest="cmd")
@@ -762,6 +814,10 @@ def main():
     u.add_argument("-y", "--yes", action="store_true", help="no pedir confirmación")
     u.add_argument("--dry-run", action="store_true", help="solo muestra la oferta y el precio, sin crear nada")
     u.set_defaults(f=cmd_up)
+    p.add_argument("--version", action="version", version=f"rayo {__version__}")
+    sub.add_parser("update", help="actualiza Rayo a la ultima version").set_defaults(f=cmd_update)
+    sub.add_parser("reconnect", help="reabre el tunel SSH de la GPU activa").set_defaults(f=cmd_reconnect)
+    sub.add_parser("uninstall", help="limpia la configuracion y desinstala Rayo").set_defaults(f=cmd_uninstall)
     sub.add_parser("setup", help="configuración inicial guiada").set_defaults(f=cmd_setup)
     sub.add_parser("doctor", help="revisa que todo esté listo").set_defaults(f=lambda a: cmd_doctor())
     sr = sub.add_parser("search", help="busca modelos GGUF en Hugging Face")

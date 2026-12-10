@@ -53,6 +53,8 @@ Cuando termines: **`rayo down`**. Si olvidas apagarla, Rayo la destruye sola tra
 | `rayo` | Asistente paso a paso |
 | `rayo up <repo>[:quant]` | Levantar un modelo directamente, sin preguntas |
 | `rayo status` | Estado, tiempo y gasto estimado |
+| `rayo comfy` | Imagenes, video y audio con ComfyUI |
+| `rayo pull` | Traer a tu PC los resultados de ComfyUI |
 | `rayo history` | Sesiones anteriores y gasto estimado total |
 | `rayo down` | Destruir la GPU, dejar de pagar y mostrar el resumen de costo de la sesion |
 | `rayo reconnect` | Reabrir el tunel si se cayo (cierre de laptop, cambio de red) |
@@ -71,6 +73,28 @@ Ejemplo directo, mirando el precio antes de gastar:
 rayo up usuario/Modelo-GGUF:Q4_K_M --max-price 0.5 --dry-run
 rayo up usuario/Modelo-GGUF:Q4_K_M --max-price 0.5
 ```
+
+## 5b. Imagenes, video y audio (ComfyUI)
+
+```bash
+rayo                      # elige "Generar imagenes, video o audio"
+rayo comfy --kind video --workflow https://.../mi_workflow.json
+rayo comfy --kind image --get hf:usuario/repo/ruta/modelo.safetensors=checkpoints
+```
+
+Rayo alquila una GPU (16 GB para imagen y audio, 24 GB para video), instala ComfyUI, descarga los modelos en la
+GPU y abre ComfyUI en tu navegador por el tunel (`http://127.0.0.1:8188`). Puedes cargar plantillas desde
+Workflow > Browse Templates.
+
+- **Modelos:** ComfyUI no trae modelos. Pasa `--workflow` con un archivo o URL de workflow y Rayo descarga los
+  modelos que ese workflow declara, o usa `--get URL[=carpeta]` (repetible). Carpetas habituales:
+  `checkpoints`, `diffusion_models`, `vae`, `text_encoders`, `loras`.
+- **Importante:** los botones de descarga dentro de ComfyUI bajan los archivos a tu PC y no a la GPU. Descarga los
+  modelos con `--get`/`--workflow` o con el ComfyUI-Manager instalado en la GPU.
+- **Resultados:** `rayo pull` copia lo generado a `~/Rayo/resultados`. `rayo down` te ofrece hacerlo antes de destruir.
+- **Costos:** los modelos de video pesan decenas de GB; la descarga tambien se cobra. Se autodestruye tras 30 minutos
+  sin trabajos en cola (`--idle-min`).
+- Primera version: la imagen Docker y las rutas no se han probado en una GPU real. Si falla, `rayo logs` y avisa.
 
 ## 6. Ahorrar dinero
 

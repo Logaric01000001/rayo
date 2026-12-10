@@ -47,6 +47,11 @@ rayo up usuario/Modelo-GGUF:Q4_K_M --provider ssh --ssh ubuntu@1.2.3.4:2222 --pr
 - `--cpu-moe`: modelos MoE con los expertos en la RAM del host, así basta una GPU mucho más barata.
 - Una cuantización o `--ctx` menor cabe en una GPU más barata.
 
+## Imagenes, video y audio
+
+`rayo comfy` (o la opcion del asistente) alquila una GPU, instala ComfyUI, descarga los modelos de tu workflow y
+lo abre en el navegador. Los resultados se traen con `rayo pull`. Modo nuevo, sin probar aun en GPUs reales.
+
 ## Clientes (agentes de código)
 
 Rayo sirve el modelo en `localhost:8080` con la API de OpenAI y la de Anthropic (`/v1/messages`), así que funciona con casi cualquier agente:

@@ -63,6 +63,12 @@ Native automatic providers (RunPod, Salad, TensorDock...) are planned; see Roadm
 - `--cpu-moe` keeps MoE experts in the host's RAM so a much cheaper, smaller GPU is enough (slower per token).
 - Pick a smaller quant or `--ctx` to fit a cheaper GPU.
 
+## Images, video and audio
+
+`rayo comfy` (or pick it in the wizard) rents a GPU, installs ComfyUI, downloads the models of any workflow you
+give it and opens ComfyUI in your browser. Results come back with `rayo pull`. See the guide for details.
+This mode is new and untested on real GPUs.
+
 ## Clients (coding agents)
 
 Rayo exposes the model on `localhost:8080` through both the OpenAI API (`/v1/chat/completions`) and the

@@ -53,6 +53,8 @@ When you are done run **`rayo down`**. If you forget, Rayo destroys the instance
 | `rayo` | Step-by-step wizard |
 | `rayo up <repo>[:quant]` | Start a model directly, no questions |
 | `rayo status` | State, elapsed time and estimated cost |
+| `rayo comfy` | Images, video and audio with ComfyUI |
+| `rayo pull` | Copy ComfyUI results to your PC |
 | `rayo history` | Past sessions and estimated total spend |
 | `rayo down` | Destroy the GPU and stop paying |
 | `rayo reconnect` | Reopen the tunnel if it dropped (laptop sleep, network change) |
@@ -71,6 +73,28 @@ Direct example, checking the price before spending:
 rayo up user/Model-GGUF:Q4_K_M --max-price 0.5 --dry-run
 rayo up user/Model-GGUF:Q4_K_M --max-price 0.5
 ```
+
+## 5b. Images, video and audio (ComfyUI)
+
+```bash
+rayo                      # pick "Generate images, video or audio"
+rayo comfy --kind video --workflow https://.../my_workflow.json
+rayo comfy --kind image --get hf:user/repo/path/model.safetensors=checkpoints
+```
+
+Rayo rents a GPU (16 GB for image and audio, 24 GB for video), installs ComfyUI, downloads the models on the GPU
+and opens ComfyUI in your browser through the tunnel (`http://127.0.0.1:8188`). Load templates from
+Workflow > Browse Templates.
+
+- **Models:** ComfyUI ships none. Pass `--workflow` (file or URL) and Rayo downloads the models that workflow
+  declares, or use `--get URL[=folder]` (repeatable). Common folders: `checkpoints`, `diffusion_models`, `vae`,
+  `text_encoders`, `loras`.
+- **Important:** the download buttons inside ComfyUI save files to your PC, not to the GPU. Use `--get` /
+  `--workflow`, or the ComfyUI-Manager installed on the GPU.
+- **Results:** `rayo pull` copies generated files to `~/Rayo/resultados`. `rayo down` offers to do it before destroying the GPU.
+- **Cost:** video models weigh tens of GB and the download is billed too. It self-destroys after 30 minutes with an
+  empty queue (`--idle-min`).
+- First version: the Docker image and paths have not been tested on a real GPU. If it fails, check `rayo logs`.
 
 ## 6. Saving money
 

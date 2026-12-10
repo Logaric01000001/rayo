@@ -11,7 +11,7 @@ Uso:
 """
 import argparse, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 REPO_URL = "git+https://github.com/Logaric01000001/rayo"
 PORT = 8080
 ALIAS = "vast-model"                      # nombre fijo del modelo en OpenCode
@@ -84,22 +84,27 @@ def needed_vram(size_gb, ctx):
 
 
 # ---------- búsqueda de oferta ----------
-def find_offer(need_gb, max_price, verified, disk, ram_gb=0):
+def find_offer(need_gb, max_price, verified, disk, ram_gb=0, cuda="12.4", min_net=None):
     """Busca en paralelo con 1, 2 y 4 GPUs y devuelve la más barata. Modelos grandes piden mejor internet."""
     from concurrent.futures import ThreadPoolExecutor
-    net = 500 if need_gb > 15 else 300
+    net = min_net or (500 if need_gb > 15 else 300)
 
     def one(n):
         q = (f"num_gpus={n} gpu_ram>={int(need_gb / n) + 1} compute_cap>=800 reliability>0.98 "
-             f"disk_space>={disk} inet_down>={net} direct_port_count>=2 cuda_max_good>=12.4 rented=False")
+             f"disk_space>={disk} inet_down>={net} direct_port_count>=2 cuda_max_good>={cuda} rented=False")
         if ram_gb:
             q += f" cpu_ram>={int(ram_gb)}"
         if verified:
             q += " verified=True"
-        return vast("search", "offers", q, "-o", "dph_total")
+        return vast("search", "offers", q, "-o", "dph_total", soft=True)
 
+    if not shutil.which("vastai"):
+        die("falta el CLI de Vast: pipx install vastai && vastai set api-key TU_KEY")
     with ThreadPoolExecutor(3) as ex:
-        offers = [o for res in ex.map(one, (1, 2, 4)) for o in res if o["dph_total"] <= max_price]
+        results = list(ex.map(one, (1, 2, 4)))
+    if all(r is None for r in results):
+        die("la busqueda en Vast fallo. Revisa tu API key y tu saldo con `rayo doctor`.")
+    offers = [o for res in results if res for o in res if o["dph_total"] <= max_price]
     return min(offers, key=lambda o: o["dph_total"], default=None)
 
 
@@ -115,13 +120,14 @@ def ssh_base(host, port, user="root"):
     return ["ssh", "-S", SOCK, "-p", str(port), f"{user}@{host}"]
 
 
-def open_tunnel(host, port, user="root"):
+def open_tunnel(host, port, user="root", fwd=None):
+    fwd = fwd or PORT
     os.makedirs(STATE_DIR, exist_ok=True)
     close_tunnel(host, port)
     cmd = ["ssh", "-M", "-S", SOCK, "-f", "-N", "-p", str(port),
            "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/dev/null",
            "-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes",
-           "-L", f"{PORT}:127.0.0.1:{PORT}", f"{user}@{host}"]
+           "-L", f"{fwd}:127.0.0.1:{fwd}", f"{user}@{host}"]
     return subprocess.run(cmd, capture_output=True, text=True).returncode == 0
 
 
@@ -134,9 +140,9 @@ def close_tunnel(host=None, port=None):
             pass
 
 
-def api_ready():
+def api_ready(port=None, path="/v1/models"):
     try:
-        r = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/v1/models", timeout=3)
+        r = urllib.request.urlopen(f"http://127.0.0.1:{port or PORT}{path}", timeout=3)
         return r.status == 200
     except Exception:
         return False
@@ -577,6 +583,27 @@ def _p_moe(st):
     return 1
 
 
+def _wizard_comfy():
+    k = pick("Que vas a generar?", [f"{v[0]} (GPU de ~{v[1]} GB)" for v in KINDS.values()], 1)
+    if k is None:
+        return
+    kind = list(KINDS)[k]
+    print("\nPuedes pasar un workflow de ComfyUI (archivo o URL): Rayo descarga en la GPU los modelos que declara.")
+    wf = ask("Workflow (Enter para omitir)", "", nav=True) or None
+    gets = []
+    print("Modelos extra (URL, o hf:usuario/repo/ruta/archivo=carpeta). Enter vacio para terminar.")
+    while True:
+        g = ask("  modelo", "", nav=True)
+        if not g:
+            break
+        gets.append(g)
+    v = ask("\nPrecio maximo por hora en USD", "0.80", nav=True)
+    maxp = float(v.replace(",", ".")) if v else 0.8
+    a = argparse.Namespace(kind=kind, get=gets, workflow=wf, vram=None, disk=120, max_price=maxp, idle_min=30,
+                           unverified=False, image=COMFY_IMAGE, yes=False, dry_run=False, no_browser=False)
+    cmd_comfy(a)
+
+
 def wizard():
     """Asistente paso a paso. 'b' vuelve al paso anterior, 'q' sale, y las flechas editan la linea."""
     print("\nRayo: corre cualquier modelo en una GPU barata y conectalo a tu agente de codigo\n")
@@ -586,6 +613,10 @@ def wizard():
     if not cmd_doctor(quiet=True):
         print("\nFalta algo para empezar. Corre `rayo setup` y yo te guio.")
         return
+    t = pick("Que quieres hacer?", ["Chatear o programar con un modelo de lenguaje (texto)",
+                                     "Generar imagenes, video o audio (ComfyUI)"], 1, nav=False)
+    if t == 1:
+        return _wizard_comfy()
     steps = [_p_buscar, _p_repo, _p_quant, _p_cliente, _p_precio, _p_moe]
     st, i = {}, 0
     while i < len(steps):
@@ -594,6 +625,204 @@ def wizard():
                            client=st["client"], ctx=32768, max_price=st["maxp"], vram=None, unverified=False,
                            idle_min=20, cpu_moe=st["cpu_moe"], dry_run=False, yes=False)
     cmd_up(a)
+
+
+
+# ---------- ComfyUI: imagen, video y audio ----------
+COMFY_PORT = 8188
+COMFY_DIR = "/workspace/ComfyUI"
+COMFY_IMAGE = "pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime"
+KINDS = {"image": ("imagenes", 16), "video": ("video", 24), "audio": ("audio y musica", 16)}
+
+
+def hf_url(spec):
+    """hf:usuario/repo/ruta/archivo.safetensors -> URL de descarga directa."""
+    if spec.startswith("hf:"):
+        parts = spec[3:].split("/", 2)
+        if len(parts) == 3:
+            return f"https://huggingface.co/{parts[0]}/{parts[1]}/resolve/main/{parts[2]}"
+    return spec
+
+
+def parse_gets(items):
+    """'URL' o 'URL=carpeta' -> [(url, carpeta)]. Sin carpeta se usa 'checkpoints'."""
+    out = []
+    for it in items or []:
+        url, _, folder = it.partition("=")
+        out.append((hf_url(url.strip()), folder.strip() or "checkpoints"))
+    return out
+
+
+def workflow_models(src):
+    """Lee un workflow de ComfyUI (archivo o URL) y devuelve los modelos que declara (url, carpeta)."""
+    if src.startswith(("http://", "https://")):
+        data = json.load(urllib.request.urlopen(src, timeout=30))
+    else:
+        with open(os.path.expanduser(src)) as f:
+            data = json.load(f)
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            if {"name", "url", "directory"} <= x.keys():
+                found.append((x["url"], x["directory"]))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(data)
+    return list(dict.fromkeys(found))
+
+
+def comfy_script(downloads, idle_min):
+    dl = "\n".join(f'dl "{u}" "{d}"' for u, d in downloads) or "true"
+    watchdog = r"""
+(
+  idle=0; loading=0
+  while true; do
+    sleep 60
+    n=$(python3 - <<'PY' 2>/dev/null
+import json, urllib.request
+q = json.load(urllib.request.urlopen("http://127.0.0.1:8188/queue", timeout=5))
+print(len(q.get("queue_running", [])) + len(q.get("queue_pending", [])))
+PY
+)
+    if [ -z "$n" ]; then loading=$((loading+1)); idle=0
+    elif [ "$n" = "0" ]; then idle=$((idle+1)); loading=0
+    else idle=0; loading=0; fi
+    if [ $idle -ge @IDLE@ ] || [ $loading -ge 120 ]; then
+      curl -s -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://console.vast.ai/api/v0/instances/$CONTAINER_ID/"
+      sleep 300
+    fi
+  done
+) > /var/log/watchdog.log 2>&1 &
+""".replace("@IDLE@", str(idle_min))
+    body = f"""#!/bin/bash
+export PATH=/opt/conda/bin:$PATH
+export DEBIAN_FRONTEND=noninteractive
+C={COMFY_DIR}
+dl() {{
+  mkdir -p "$C/models/$2" && cd "$C/models/$2" || return
+  if [ -n "$HF_TOKEN" ] && echo "$1" | grep -q huggingface.co; then
+    wget -nv -nc --content-disposition --header="Authorization: Bearer $HF_TOKEN" "$1"
+  else
+    wget -nv -nc --content-disposition "$1"
+  fi
+}}
+echo "[rayo] instalando paquetes del sistema"
+apt-get update -qq && apt-get install -y -qq git wget curl ffmpeg libgl1 libglib2.0-0 > /dev/null
+mkdir -p /workspace && cd /workspace
+[ -d ComfyUI ] || git clone -q --depth 1 https://github.com/comfyanonymous/ComfyUI
+cd $C
+echo "[rayo] instalando ComfyUI"
+pip install -q -r requirements.txt
+git clone -q --depth 1 https://github.com/ltdrdata/ComfyUI-Manager custom_nodes/ComfyUI-Manager || true
+pip install -q -r custom_nodes/ComfyUI-Manager/requirements.txt || true
+echo "[rayo] descargando modelos"
+{dl}
+cd $C
+echo "[rayo] arrancando ComfyUI"
+nohup python main.py --listen 127.0.0.1 --port {COMFY_PORT} > /var/log/comfyui.log 2>&1 &
+{watchdog if idle_min > 0 else ""}
+wait
+"""
+    return ("cat > /root/rayo-comfy.sh <<'RAYO_EOF'\n" + body + "RAYO_EOF\n"
+            "nohup bash /root/rayo-comfy.sh > /var/log/llama.log 2>&1 &\n")
+
+
+def cmd_comfy(a):
+    if load_state() and not a.dry_run:
+        die("ya hay una instancia activa. Usa `rayo status` o `rayo down` primero.")
+    downloads = parse_gets(a.get)
+    if a.workflow:
+        try:
+            wm = workflow_models(a.workflow)
+        except Exception as e:
+            die(f"no pude leer el workflow: {e}")
+        print(f"workflow: {len(wm)} modelos declarados, se descargaran en la GPU.")
+        downloads = list(dict.fromkeys(wm + downloads))
+    need = a.vram or KINDS[a.kind][1]
+    disk = a.disk
+    offer = find_offer(need, a.max_price, not a.unverified, disk, cuda="12.8", min_net=500)
+    if not offer:
+        die(f"no hay ofertas <= ${a.max_price}/h con {need} GB de VRAM. Sube --max-price, baja --vram o prueba --unverified.")
+    print(f"[vast] {offer['num_gpus']}x {offer['gpu_name']} a ${offer['dph_total']:.2f}/h, {need} GB de VRAM minimo, {disk} GB de disco")
+    print(f"{len(downloads)} descargas de modelos. Con modelos grandes de video espera 10-30 min (tambien se cobran).")
+    if a.dry_run:
+        print("--dry-run: no se creo nada.")
+        return
+    if not getattr(a, "yes", False) and sys.stdin.isatty():
+        if input("Crear la GPU y empezar a pagar? [S/n]: ").strip().lower() in ("n", "no"):
+            print("Cancelado, no se gasto nada.")
+            return
+    args = ["create", "instance", str(offer["id"]), "--image", a.image, "--disk", str(disk),
+            "--ssh", "--direct", "--onstart-cmd", comfy_script(downloads, a.idle_min)]
+    if os.environ.get("HF_TOKEN"):
+        args += ["--env", f"-e HF_TOKEN={os.environ['HF_TOKEN']}"]
+    res = vast(*args)
+    if not res.get("new_contract"):
+        die(f"no se creo la instancia: {res}")
+    ref = {"id": res["new_contract"]}
+    save_state({"provider": "vast", "ref": ref, "model": f"ComfyUI ({a.kind})", "app": "comfyui", "port": COMFY_PORT,
+                "path": "/system_stats", "ctx": 0, "price": offer["dph_total"], "t0": time.time()})
+    print("instancia creada. Esperando a que arranque...")
+    prov = Vast()
+    ep = None
+    for _ in range(240):
+        ep = prov.endpoint(ref)
+        if ep and ep.get("status") == "running" and ep.get("host") and open_tunnel(ep["host"], ep["port"], ep["user"], COMFY_PORT):
+            break
+        time.sleep(5)
+    else:
+        die("la instancia no arranco a tiempo. Revisa `rayo status`; destruyela con `rayo down`.")
+    print(f"tunel abierto -> localhost:{COMFY_PORT}. Instalando ComfyUI y descargando modelos...")
+    t, seen = time.time(), None
+    while time.time() - t < 90 * 60:
+        if api_ready(COMFY_PORT, "/system_stats"):
+            break
+        try:
+            lines = [l.strip() for l in remote_log(ep, 6).splitlines() if l.strip()]
+            if lines and lines[-1] != seen:
+                seen = lines[-1]
+                m, sec = divmod(int(time.time() - t), 60)
+                print(f"  [{m:02d}:{sec:02d}] {seen[-100:]}")
+        except Exception:
+            pass
+        time.sleep(10)
+    else:
+        die("ComfyUI no respondio. Mira `rayo logs`; destruye con `rayo down` si no lo necesitas.")
+    sec, cost = session_cost(load_state())
+    print(f"\nListo en {fmt_elapsed(sec)} (ya van ~${cost:.2f}).")
+    url = f"http://127.0.0.1:{COMFY_PORT}"
+    print(f"ComfyUI: {url}")
+    print("Plantillas: menu Workflow > Browse Templates. Resultados: `rayo pull`. Al terminar: `rayo down`.")
+    if not a.no_browser:
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+
+def cmd_pull(a, reopen=False):
+    s = load_state()
+    if not s or s.get("app") != "comfyui":
+        die("no hay una sesion de ComfyUI activa.")
+    ep = PROVIDERS[s["provider"]]().endpoint(s["ref"])
+    if not ep or not ep.get("host"):
+        die("la instancia no esta accesible.")
+    if not os.path.exists(SOCK):
+        open_tunnel(ep["host"], ep["port"], ep["user"], s.get("port", COMFY_PORT))
+    dest = os.path.expanduser(getattr(a, "dest", None) or "~/Rayo/resultados")
+    os.makedirs(dest, exist_ok=True)
+    r = subprocess.run(["scp", "-r", "-P", str(ep["port"]), "-o", f"ControlPath={SOCK}", "-o", "StrictHostKeyChecking=accept-new",
+                        f"{ep['user']}@{ep['host']}:{COMFY_DIR}/output/.", dest])
+    if r.returncode == 0:
+        print(f"Resultados copiados a {dest}")
+    else:
+        print("No pude copiar los resultados; revisa que exista la carpeta output en la GPU (`rayo logs`).")
 
 
 # ---------- comandos ----------
@@ -762,7 +991,8 @@ def cmd_status(a):
     print(f"[{s['provider']}] {s['model']} | {ep.get('status')}")
     print(f"encendida hace {fmt_elapsed(sec)} a ${s['price']:.2f}/h")
     print(f"costo hasta ahora ~${cost:.2f}  (si la apagas ahora, pagas eso)")
-    print("API:", "lista" if api_ready() else "no responde (tunel caido o modelo cargando; prueba `rayo reconnect`)")
+    ready = api_ready(s.get("port"), s.get("path", "/v1/models"))
+    print("API:", "lista" if ready else "no responde (tunel caido o aun cargando; prueba `rayo reconnect`)")
 
 
 def cmd_logs(a):
@@ -777,10 +1007,14 @@ def cmd_logs(a):
 
 def cmd_down(a):
     s = load_state()
-    close_tunnel()
     if not s:
+        close_tunnel()
         print("sin instancia activa (tunel cerrado).")
         return
+    if s.get("app") == "comfyui" and sys.stdin.isatty() and not getattr(a, "no_pull", False):
+        if input("Traer tus resultados (imagenes, videos, audios) a tu PC antes de destruir la GPU? [S/n]: ").strip().lower() not in ("n", "no"):
+            cmd_pull(argparse.Namespace(dest=None), reopen=True)
+    close_tunnel()
     end = time.time()
     PROVIDERS[s["provider"]]().destroy(s["ref"])
     record_session(s, end)
@@ -813,9 +1047,11 @@ def cmd_reconnect(a):
     ep = PROVIDERS[s["provider"]]().endpoint(s["ref"])
     if not ep or not ep.get("host"):
         die("la instancia no esta accesible; mira `rayo status`.")
-    if not open_tunnel(ep["host"], ep["port"], ep["user"]):
+    fwd = s.get("port", PORT)
+    if not open_tunnel(ep["host"], ep["port"], ep["user"], fwd):
         die("no pude abrir el tunel SSH.")
-    print(f"tunel abierto en localhost:{PORT}.", "API lista." if api_ready() else "La API aun no responde.")
+    ok = api_ready(fwd, s.get("path", "/v1/models"))
+    print(f"tunel abierto en localhost:{fwd}.", "Lista." if ok else "Aun no responde.")
 
 
 def cmd_uninstall(a):
@@ -866,6 +1102,23 @@ def main():
     u.add_argument("--dry-run", action="store_true", help="solo muestra la oferta y el precio, sin crear nada")
     u.set_defaults(f=cmd_up)
     p.add_argument("--version", action="version", version=f"rayo {__version__}")
+    cf = sub.add_parser("comfy", help="ComfyUI en una GPU alquilada: imagen, video y audio")
+    cf.add_argument("--kind", choices=list(KINDS), default="image", help="define la VRAM minima (image 16, video 24, audio 16)")
+    cf.add_argument("--get", action="append", help="modelo a descargar: URL[=carpeta] o hf:usuario/repo/ruta[=carpeta] (repetible)")
+    cf.add_argument("--workflow", help="workflow .json (archivo o URL); se descargan los modelos que declara")
+    cf.add_argument("--vram", type=int, help="forzar VRAM minima en GB")
+    cf.add_argument("--disk", type=int, default=120, help="disco en GB (los modelos de video pesan mucho)")
+    cf.add_argument("--max-price", type=float, default=0.8, help="USD/hora maximo")
+    cf.add_argument("--idle-min", type=int, default=30, help="minutos sin trabajos en cola antes de autodestruirse (0 = nunca)")
+    cf.add_argument("--unverified", action="store_true")
+    cf.add_argument("--image", default=COMFY_IMAGE, help="imagen Docker base con PyTorch+CUDA")
+    cf.add_argument("-y", "--yes", action="store_true")
+    cf.add_argument("--dry-run", action="store_true")
+    cf.add_argument("--no-browser", action="store_true")
+    cf.set_defaults(f=cmd_comfy)
+    pl = sub.add_parser("pull", help="trae a tu PC los resultados de ComfyUI")
+    pl.add_argument("dest", nargs="?", help="carpeta destino (por defecto ~/Rayo/resultados)")
+    pl.set_defaults(f=cmd_pull)
     sub.add_parser("history", help="sesiones anteriores y gasto estimado total").set_defaults(f=cmd_history)
     sub.add_parser("update", help="actualiza Rayo a la ultima version").set_defaults(f=cmd_update)
     sub.add_parser("reconnect", help="reabre el tunel SSH de la GPU activa").set_defaults(f=cmd_reconnect)

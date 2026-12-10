@@ -1057,6 +1057,10 @@ def cmd_update(a):
     print("Actualizando Rayo desde GitHub...")
     r = subprocess.run(["pipx", "install", "--force", REPO_URL])
     if r.returncode != 0:
+        print("Reintentando con una instalacion limpia...")
+        subprocess.run(["pipx", "uninstall", "rayo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = subprocess.run(["pipx", "install", REPO_URL])
+    if r.returncode != 0:
         die("la actualizacion fallo; revisa tu conexion e intenta de nuevo.")
     print("Listo. Version instalada:")
     subprocess.run(["rayo", "--version"])

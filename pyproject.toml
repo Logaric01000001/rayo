@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rayo"
+version = "0.2.1"
+description = "Run any GGUF model on a cheap rented Vast.ai GPU and plug it into OpenCode with one command."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = ["vastai"]
+keywords = ["llm", "vast.ai", "opencode", "llama.cpp", "gpu", "uncensored"]
+
+[project.scripts]
+rayo = "rayo:main"
+
+[tool.setuptools]
+py-modules = ["rayo"]

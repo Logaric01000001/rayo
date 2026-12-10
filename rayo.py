@@ -343,6 +343,10 @@ def cmd_run(a):
 
 # ---------- modo fácil: setup, doctor, search, asistente ----------
 import getpass, re
+try:
+    import readline  # noqa: F401  (habilita flechas, Inicio/Fin e historial en input())
+except ImportError:
+    pass
 
 QUANT_RE = re.compile(r"(?i)(?<![A-Za-z0-9])((?:UD-)?I?Q\d(?:_[A-Z0-9]+)*|BF16|F16|F32|MXFP4)(?![A-Za-z0-9])")
 
@@ -373,21 +377,32 @@ def list_quants(repo):
     return dict(sorted(out.items(), key=lambda kv: kv[1]))
 
 
-def ask(prompt, default=None):
+def ask(prompt, default=None, nav=False):
+    """Lee una linea. Con nav=True: 'b' devuelve None (volver) y 'q' sale."""
     d = f" [{default}]" if default not in (None, "") else ""
     v = input(f"{prompt}{d}: ").strip()
+    if nav and v.lower() in ("q", "salir"):
+        print("Hasta luego.")
+        sys.exit(0)
+    if nav and v.lower() in ("b", "atras", "atrás"):
+        return None
     return v or (default if default is not None else "")
 
 
-def pick(title, options, default=1):
+def pick(title, options, default=1, nav=True):
+    """Menu numerado. Devuelve el indice, o None si el usuario escribe 'b' (volver)."""
     print(f"\n{title}")
     for i, o in enumerate(options, 1):
         print(f"  {i}) {o}")
+    if nav:
+        print("  (b = volver, q = salir)")
     while True:
-        v = ask("Elige un número", str(default))
+        v = ask("Elige un numero", str(default), nav=nav)
+        if v is None:
+            return None
         if v.isdigit() and 1 <= int(v) <= len(options):
             return int(v) - 1
-        print("  (escribe solo el número)")
+        print("  (escribe solo el numero)")
 
 
 def have(cmd):
@@ -462,59 +477,120 @@ def cmd_search(a):
     print("\nUsa:  rayo up <nombre-del-repo>")
 
 
-def wizard():
-    """Asistente paso a paso: no hace falta saber nada de antemano."""
-    print("\nRayo: corre cualquier modelo en una GPU barata y conéctalo a tu agente de código\n")
-    s = load_state()
-    if s:
-        i = pick(f"Ya tienes una GPU activa ({s['model']}). ¿Qué quieres hacer?",
-                 ["Ver estado y gasto", "Conectar un agente de código", "Apagarla y dejar de pagar", "Salir"], 1)
-        if i == 0:
-            cmd_status(None)
-        elif i == 1:
-            c = pick("¿Qué agente?", CLIENTS, 1)
+def _menu_activo(s):
+    i = pick(f"Ya tienes una GPU activa ({s['model']}). Que quieres hacer?",
+             ["Ver estado y gasto", "Conectar un agente de codigo", "Apagarla y dejar de pagar", "Salir"], 1, nav=False)
+    if i == 0:
+        cmd_status(None)
+    elif i == 1:
+        c = pick("Que agente?", CLIENTS, 1)
+        if c is not None:
             cmd_connect(argparse.Namespace(clients=[CLIENTS[c]]))
-        elif i == 2:
-            cmd_down(None)
-        return
-    if not cmd_doctor(quiet=True):
-        print("\nFalta algo para empezar. Corre `rayo setup` y yo te guío.")
-        return
-    while True:
-        text = ask("¿Qué modelo quieres? Escribe palabras para buscar (ej. qwen abliterated)")
-        if not text:
-            continue
-        try:
-            res = search_models(text)
-        except Exception as e:
-            die(f"no pude buscar en Hugging Face: {e}")
-        if not res:
-            print("  Sin resultados, prueba otras palabras.")
-            continue
-        i = pick("Resultados (ordenados por popularidad):",
-                 [f"{r['id']}  ({r.get('downloads', 0):,} descargas)" for r in res])
-        repo = res[i]["id"]
-        break
+    elif i == 2:
+        cmd_down(None)
+
+
+# Cada paso devuelve 1 (siguiente), -1 (volver) o 0 (repetir el mismo paso).
+def _p_buscar(st):
+    text = ask("Que modelo quieres? Escribe palabras para buscar (ej. qwen abliterated)", st.get("text", ""), nav=True)
+    if not text:
+        return 0
+    st["text"] = text
     try:
-        quants = list_quants(repo)
+        st["res"] = search_models(text)
     except Exception as e:
-        die(f"no pude leer el repo: {e}")
-    if not quants:
-        die("ese repo no tiene archivos .gguf que pueda usar. Elige otro.")
-    labels = [f"{q}  ({gb:.1f} GB)" for q, gb in quants.items()]
-    names = list(quants)
+        die(f"no pude buscar en Hugging Face: {e}")
+    if not st["res"]:
+        print("  Sin resultados, prueba otras palabras.")
+        return 0
+    return 1
+
+
+def _p_repo(st):
+    i = pick("Resultados (ordenados por popularidad):",
+             [f"{r['id']}  ({r.get('downloads', 0):,} descargas)" for r in st["res"]])
+    if i is None:
+        return -1
+    st["repo"] = st["res"][i]["id"]
+    st.pop("quants", None)
+    return 1
+
+
+def _p_quant(st):
+    if "quants" not in st:
+        try:
+            st["quants"] = list_quants(st["repo"])
+        except Exception as e:
+            die(f"no pude leer el repo: {e}")
+    allq = st["quants"]
+    if not allq:
+        print("  Ese repo no tiene archivos .gguf que pueda usar. Elige otro.")
+        return -1
+    common = {q: gb for q, gb in allq.items() if gb <= 45 and not q.lower().startswith(("f16", "bf16", "f32"))}
+    shown = common if common and not st.get("all_quants") else allq
+    names = list(shown)
+    labels = [f"{q}  ({gb:.1f} GB)" for q, gb in shown.items()]
+    if shown is not allq and len(allq) > len(shown):
+        labels.append(f"Ver todas las opciones ({len(allq)})")
     default = next((n + 1 for n, q in enumerate(names) if q.upper().endswith("Q4_K_M")),
                    next((n + 1 for n, q in enumerate(names) if q.upper().startswith(("Q4", "IQ4", "UD-Q4"))), 1))
-    q = names[pick("Tamaño/calidad (más grande = mejor calidad pero más caro). Q4 es un buen equilibrio:", labels, default)]
-    c = pick("¿Con qué agente de código lo vas a usar?", CLIENTS + ["Todos / otro (te doy las variables)"], 1)
-    client = CLIENTS[c] if c < len(CLIENTS) else "opencode,hermes,openclaw"
-    maxp = float(ask("\nPrecio máximo por hora en USD", "0.80"))
-    cpu_moe = False
-    if re.search(r"(?i)moe|a\d+b", repo):
-        cpu_moe = ask("Parece un modelo MoE. ¿Ahorrar usando la RAM del servidor? (más barato, más lento) s/N", "n").lower().startswith("s")
-    a = argparse.Namespace(model=f"{repo}:{q}", provider="vast", ssh=None, price=None, client=client, ctx=32768,
-                           max_price=maxp, vram=None, unverified=False, idle_min=20, cpu_moe=cpu_moe,
-                           dry_run=False, yes=False)
+    i = pick("Tamano/calidad (mas grande = mejor calidad pero mas caro). Q4 es un buen equilibrio:", labels, default)
+    if i is None:
+        return -1
+    if i >= len(names):
+        st["all_quants"] = True
+        return 0
+    st["quant"] = names[i]
+    return 1
+
+
+def _p_cliente(st):
+    c = pick("Con que agente de codigo lo vas a usar?", CLIENTS + ["Todos (opencode, hermes, openclaw)"], 1)
+    if c is None:
+        return -1
+    st["client"] = CLIENTS[c] if c < len(CLIENTS) else "opencode,hermes,openclaw"
+    return 1
+
+
+def _p_precio(st):
+    v = ask("\nPrecio maximo por hora en USD", str(st.get("maxp", "0.80")), nav=True)
+    if v is None:
+        return -1
+    try:
+        st["maxp"] = float(v.replace(",", "."))
+    except ValueError:
+        print("  Escribe un numero, por ejemplo 0.80")
+        return 0
+    return 1
+
+
+def _p_moe(st):
+    if not re.search(r"(?i)moe|a\d+b", st["repo"]):
+        st["cpu_moe"] = False
+        return 1
+    v = ask("Parece un modelo MoE. Ahorrar usando la RAM del servidor? (mas barato, mas lento) s/N", "n", nav=True)
+    if v is None:
+        return -1
+    st["cpu_moe"] = v.lower().startswith("s")
+    return 1
+
+
+def wizard():
+    """Asistente paso a paso. 'b' vuelve al paso anterior, 'q' sale, y las flechas editan la linea."""
+    print("\nRayo: corre cualquier modelo en una GPU barata y conectalo a tu agente de codigo\n")
+    s = load_state()
+    if s:
+        return _menu_activo(s)
+    if not cmd_doctor(quiet=True):
+        print("\nFalta algo para empezar. Corre `rayo setup` y yo te guio.")
+        return
+    steps = [_p_buscar, _p_repo, _p_quant, _p_cliente, _p_precio, _p_moe]
+    st, i = {}, 0
+    while i < len(steps):
+        i = max(0, i + steps[i](st))
+    a = argparse.Namespace(model=f"{st['repo']}:{st['quant']}", provider="vast", ssh=None, price=None,
+                           client=st["client"], ctx=32768, max_price=st["maxp"], vram=None, unverified=False,
+                           idle_min=20, cpu_moe=st["cpu_moe"], dry_run=False, yes=False)
     cmd_up(a)
 
 
@@ -593,11 +669,17 @@ def cmd_up(a):
     print(f"túnel abierto -> localhost:{PORT}. Descargando/cargando el modelo (puede tardar varios minutos)...")
 
     t = time.time()
+    seen = None
     while time.time() - t < 25 * 60:
         if api_ready():
             break
         try:
-            print("  " + remote_log(ep, 1)[-110:])
+            lines = [l.strip() for l in remote_log(ep, 12).splitlines()
+                     if l.strip() and "security:" not in l and "CORS" not in l]
+            if lines and lines[-1] != seen:
+                seen = lines[-1]
+                m, sec = divmod(int(time.time() - t), 60)
+                print(f"  [{m:02d}:{sec:02d}] {seen[-100:]}")
         except Exception:
             pass
         time.sleep(8)

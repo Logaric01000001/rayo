@@ -8,4 +8,4 @@ url="https://github.com/Logaric01000001/rayo/releases/latest/download/rayo-${os}
 echo "Descargando $url"
 curl -fsSL "$url" -o "$dest/rayo-go"
 chmod +x "$dest/rayo-go"
-echo "Instalado en $dest/rayo-go-go"; "$dest/rayo-go" --version
+echo "Instalado en $dest/rayo-go"; "$dest/rayo-go" --version

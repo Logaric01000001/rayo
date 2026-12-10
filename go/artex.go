@@ -84,8 +84,59 @@ func findArtexDir(explicit string) string {
 	return ""
 }
 
+// connectArtexSystemd configura ARTEX cuando corre como servicio systemd de usuario (binario en el host).
+// Escribe un drop-in, sin tocar el archivo de la unidad. Las variables de LLM de ARTEX vienen del entorno.
+func connectArtexSystemd(remove bool) {
+	dir := filepath.Join(home, ".config", "systemd", "user", "artex.service.d")
+	conf := filepath.Join(dir, "rayo.conf")
+	if remove {
+		if err := os.Remove(conf); err != nil && !os.IsNotExist(err) {
+			die("no pude borrar %s: %v", conf, err)
+		}
+		exec.Command("systemctl", "--user", "daemon-reload").Run()
+		fmt.Println("Quite la configuracion de Rayo de ARTEX. Aplica con: artex rest")
+		return
+	}
+	ep := fmt.Sprintf("127.0.0.1:%d", port)
+	body := "# Generado por rayo connect artex. Se quita con: rayo connect artex --quitar\n[Service]\n" +
+		"Environment=ARTEX_LLM_PROVIDER=openai\n" +
+		fmt.Sprintf("Environment=ARTEX_LLM_BASE_URL=http://%s/v1\n", ep) +
+		"Environment=ARTEX_LLM_MODEL=" + alias + "\n" +
+		"Environment=OPENAI_API_KEY=sk-local\n" +
+		"Environment=ARTEX_LLM_PRIVATE_ENDPOINTS=" + ep + "\n"
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		die("no pude crear %s: %v", dir, err)
+	}
+	if err := os.WriteFile(conf, []byte(body), 0o644); err != nil {
+		die("no pude escribir %s: %v", conf, err)
+	}
+	if out, err := exec.Command("systemctl", "--user", "daemon-reload").CombinedOutput(); err != nil {
+		fmt.Printf("Aviso: systemctl --user daemon-reload fallo: %s\n", strings.TrimSpace(string(out)))
+	}
+	fmt.Println("ARTEX corre como servicio de usuario (systemd), directo en tu maquina.")
+	fmt.Println("Escribi", conf, "(la unidad original no se toco).")
+	if loadState() == nil {
+		fmt.Println("No hay GPU activa todavia: crea una con `rayo` antes de usar ARTEX.")
+	}
+	fmt.Println("Aplica el cambio:  artex rest   (reinicia ARTEX; si hay tareas en curso, espera a que terminen)")
+	fmt.Println("Si el modelo no aparece: revisa en la web de ARTEX (System > LLM) que no haya un perfil que mande sobre el entorno,")
+	fmt.Println("o que la unidad no tenga un EnvironmentFile con ARTEX_LLM_* (ese pisa a Environment=).")
+	fmt.Println("Para dejarlo como estaba: rayo connect artex --quitar")
+}
+
 // connectArtex configura ARTEX para usar el modelo de Rayo.
 func connectArtex(args []string) {
+	for _, a := range args {
+		if a == "--quitar" {
+			connectArtexSystemd(true)
+			return
+		}
+	}
+	unit := filepath.Join(home, ".config", "systemd", "user", "artex.service")
+	if (len(args) == 0 || args[0] == "systemd") && fileExists(unit) {
+		connectArtexSystemd(false)
+		return
+	}
 	arg := ""
 	if len(args) > 0 {
 		arg = expand(args[0])

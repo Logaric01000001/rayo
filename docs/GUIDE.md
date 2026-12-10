@@ -53,6 +53,7 @@ When you are done run **`rayo down`**. If you forget, Rayo destroys the instance
 | `rayo` | Step-by-step wizard |
 | `rayo up <repo>[:quant]` | Start a model directly, no questions |
 | `rayo status` | State, elapsed time and estimated cost |
+| `rayo history` | Past sessions and estimated total spend |
 | `rayo down` | Destroy the GPU and stop paying |
 | `rayo reconnect` | Reopen the tunnel if it dropped (laptop sleep, network change) |
 | `rayo connect <client>` | Configure opencode, hermes or openclaw for the active GPU |

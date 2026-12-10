@@ -53,7 +53,8 @@ Cuando termines: **`rayo down`**. Si olvidas apagarla, Rayo la destruye sola tra
 | `rayo` | Asistente paso a paso |
 | `rayo up <repo>[:quant]` | Levantar un modelo directamente, sin preguntas |
 | `rayo status` | Estado, tiempo y gasto estimado |
-| `rayo down` | Destruir la GPU y dejar de pagar |
+| `rayo history` | Sesiones anteriores y gasto estimado total |
+| `rayo down` | Destruir la GPU, dejar de pagar y mostrar el resumen de costo de la sesion |
 | `rayo reconnect` | Reabrir el tunel si se cayo (cierre de laptop, cambio de red) |
 | `rayo connect <cliente>` | Configurar opencode, hermes u openclaw para la GPU activa |
 | `rayo run claude` / `rayo run aider` / `rayo run -- <cmd>` | Lanzar un agente apuntando a la GPU |

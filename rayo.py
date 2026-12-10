@@ -11,7 +11,7 @@ Uso:
 """
 import argparse, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 REPO_URL = "git+https://github.com/Logaric01000001/rayo"
 PORT = 8080
 ALIAS = "vast-model"                      # nombre fijo del modelo en OpenCode
@@ -688,7 +688,8 @@ def cmd_up(a):
     else:
         die("el modelo no respondió. Mira `rayo logs` (¿llama.cpp aún no soporta esta arquitectura?).")
 
-    print("\nListo.")
+    sec, cost = session_cost(load_state())
+    print(f"\nListo en {fmt_elapsed(sec)} (ya van ~${cost:.2f}; la descarga del modelo tambien cuenta).")
     for c in a.client.split(","):
         apply_client(c.strip(), repo.split("/")[-1], a.ctx)
     if prov.can_autodestroy and a.idle_min > 0:
@@ -703,6 +704,45 @@ def cmd_env(a):
         print(f"export {k}={v}")
 
 
+def fmt_elapsed(sec):
+    m = int(sec // 60)
+    return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min"
+
+
+def session_cost(s, end=None):
+    sec = (end or time.time()) - s["t0"]
+    return sec, sec / 3600 * s["price"]
+
+
+def record_session(s, end=None, exact_end=True):
+    sec, cost = session_cost(s, end)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    path = os.path.join(STATE_DIR, "history.json")
+    try:
+        with open(path) as f:
+            hist = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        hist = []
+    hist.append({"fecha": time.strftime("%Y-%m-%d %H:%M", time.localtime(s["t0"])), "modelo": s["model"],
+                 "minutos": round(sec / 60), "precio_h": s["price"], "costo": round(cost, 3), "exacto": exact_end})
+    with open(path, "w") as f:
+        json.dump(hist[-200:], f)
+
+
+def cmd_history(a):
+    try:
+        with open(os.path.join(STATE_DIR, "history.json")) as f:
+            hist = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        print("sin sesiones registradas todavia.")
+        return
+    for h in hist[-15:]:
+        mark = "" if h.get("exacto", True) else " (maximo: se destruyo sola antes)"
+        print(f"{h['fecha']}  {h['minutos']:>4} min  ~${h['costo']:.2f}  {h['modelo']}{mark}")
+    print(f"\nTotal estimado en {len(hist)} sesiones: ~${sum(h['costo'] for h in hist):.2f}")
+    print("El monto exacto esta en la facturacion de Vast (suma almacenamiento y trafico).")
+
+
 def cmd_status(a):
     s = load_state()
     if not s:
@@ -710,16 +750,19 @@ def cmd_status(a):
         return
     prov = PROVIDERS[s["provider"]]()
     ep = prov.endpoint(s["ref"])
-    hrs = (time.time() - s["t0"]) / 3600
     if not ep or ep.get("status") in (None, "exited"):
         close_tunnel()
+        record_session(s, exact_end=False)
         os.remove(STATE)
-        print(f"la instancia ya no existe (autodestruida por inactividad o borrada). "
-              f"Gasto estimado ~ ${hrs * s['price']:.2f}.")
+        sec, cost = session_cost(s)
+        print("la instancia ya no existe (se destruyo sola por inactividad o la borraste).")
+        print(f"Duro como maximo {fmt_elapsed(sec)}: costo estimado como maximo ~${cost:.2f}.")
         return
+    sec, cost = session_cost(s)
     print(f"[{s['provider']}] {s['model']} | {ep.get('status')}")
-    print(f"tiempo {hrs:.1f} h | ~ ${hrs * s['price']:.2f} gastados | ${s['price']:.2f}/h")
-    print("API:", "lista" if api_ready() else "no responde (¿túnel caído o modelo cargando?)")
+    print(f"encendida hace {fmt_elapsed(sec)} a ${s['price']:.2f}/h")
+    print(f"costo hasta ahora ~${cost:.2f}  (si la apagas ahora, pagas eso)")
+    print("API:", "lista" if api_ready() else "no responde (tunel caido o modelo cargando; prueba `rayo reconnect`)")
 
 
 def cmd_logs(a):
@@ -728,7 +771,7 @@ def cmd_logs(a):
         die("sin instancia activa.")
     ep = PROVIDERS[s["provider"]]().endpoint(s["ref"])
     if not ep or not ep.get("host"):
-        die("la instancia no está accesible.")
+        die("la instancia no esta accesible.")
     print(remote_log(ep, 40))
 
 
@@ -736,12 +779,20 @@ def cmd_down(a):
     s = load_state()
     close_tunnel()
     if not s:
-        print("sin instancia activa (túnel cerrado).")
+        print("sin instancia activa (tunel cerrado).")
         return
+    end = time.time()
     PROVIDERS[s["provider"]]().destroy(s["ref"])
+    record_session(s, end)
     os.remove(STATE)
-    hrs = (time.time() - s["t0"]) / 3600
-    print(f"listo. ~ ${hrs * s['price']:.2f} en total.")
+    sec, cost = session_cost(s, end)
+    print("\nResumen de la sesion")
+    print(f"  modelo:   {s['model']}")
+    print(f"  duracion: {fmt_elapsed(sec)} (cuenta desde que se creo, incluye la descarga del modelo)")
+    print(f"  precio:   ${s['price']:.2f}/h")
+    print(f"  costo:    ~${cost:.2f}")
+    print("Es una estimacion por tiempo. Vast cobra por segundo y suma almacenamiento y trafico; el monto exacto")
+    print("esta en su panel de facturacion. `rayo history` muestra tus sesiones y el total.")
 
 
 def cmd_update(a):
@@ -815,6 +866,7 @@ def main():
     u.add_argument("--dry-run", action="store_true", help="solo muestra la oferta y el precio, sin crear nada")
     u.set_defaults(f=cmd_up)
     p.add_argument("--version", action="version", version=f"rayo {__version__}")
+    sub.add_parser("history", help="sesiones anteriores y gasto estimado total").set_defaults(f=cmd_history)
     sub.add_parser("update", help="actualiza Rayo a la ultima version").set_defaults(f=cmd_update)
     sub.add_parser("reconnect", help="reabre el tunel SSH de la GPU activa").set_defaults(f=cmd_reconnect)
     sub.add_parser("uninstall", help="limpia la configuracion y desinstala Rayo").set_defaults(f=cmd_uninstall)

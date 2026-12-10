@@ -362,8 +362,8 @@ func stepQuant(w *wstate) int {
 
 func stepCtx(w *wstate) int {
 	i, err := pick("Contexto (memoria de la conversacion). Los agentes de codigo necesitan 64k o mas; mas contexto = mas VRAM = mas caro:",
-		[]string{"32k (mas barato, se llena rapido con agentes)", "64k (recomendado)", "128k (necesita mas VRAM)",
-			"256k (el maximo de muchos modelos; mucha VRAM)", "Otro (escribir el numero)"}, 2, true)
+		[]string{"32k (mas barato, se llena rapido con agentes)", "64k (justo para agentes)", "128k (recomendado para agentes)",
+			"256k (el maximo de muchos modelos; mucha VRAM)", "Otro (escribir el numero)"}, 3, true)
 	if err != nil {
 		return -1
 	}

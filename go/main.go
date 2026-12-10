@@ -128,7 +128,7 @@ func cmdUp(args []string) {
 	sshT := fs.String("ssh", "", "usuario@host[:puerto]")
 	priceF := fs.Float64("price", 0, "USD/h de tu maquina (provider ssh)")
 	client := fs.String("client", "opencode", "clientes separados por coma")
-	ctx := fs.Int("ctx", 65536, "contexto en tokens")
+	ctx := fs.Int("ctx", 131072, "contexto en tokens")
 	maxPrice := fs.Float64("max-price", 1.0, "USD/hora maximo")
 	vram := fs.Float64("vram", 0, "forzar VRAM en GB")
 	unver := fs.Bool("unverified", false, "incluir hosts no verificados")
@@ -403,10 +403,25 @@ func cmdStatus() {
 	fmt.Printf("[%s] %s | %s\n", s.Provider, s.Model, ep.Status)
 	fmt.Printf("encendida hace %s a $%.2f/h\n", elapsed(sec), s.Price)
 	fmt.Printf("costo hasta ahora ~$%.2f  (si la apagas ahora, pagas eso)\n", cost)
-	if apiReady(s.Port, s.Path) {
+	st := apiState(s.Port, s.Path)
+	if st == "down" && ep.Status == "running" && ep.Host != "" {
+		// El tunel puede haberse caido: lo reabrimos solos en vez de pedirte que lo hagas.
+		if ok, _ := openTunnelErr(ep.Host, ep.Port, ep.User, s.Port); ok {
+			fmt.Println("(el tunel estaba caido; lo reabri)")
+			st = apiState(s.Port, s.Path)
+		}
+	}
+	switch st {
+	case "ready":
 		fmt.Println("API: lista")
-	} else {
-		fmt.Println("API: no responde (tunel caido o aun cargando; prueba `rayo reconnect`)")
+	case "loading":
+		fmt.Println("API: el modelo se esta cargando (es normal los primeros minutos). Espera y repite `rayo status`.")
+	default:
+		if ep.Status == "running" {
+			fmt.Println("API: no responde. El servidor aun arranca o falla; mira `rayo logs`.")
+		} else {
+			fmt.Printf("API: aun no, la maquina esta en estado '%s' (descargando la imagen). Espera unos minutos.\n", ep.Status)
+		}
 	}
 }
 
@@ -468,10 +483,13 @@ func cmdReconnect() {
 	if msg != "" {
 		fmt.Println("Aviso:", msg)
 	}
-	if apiReady(fwd, s.Path) {
+	switch apiState(fwd, s.Path) {
+	case "ready":
 		fmt.Printf("tunel abierto en localhost:%d. Lista.\n", fwd)
-	} else {
-		fmt.Printf("tunel abierto en localhost:%d. Aun no responde.\n", fwd)
+	case "loading":
+		fmt.Printf("tunel abierto en localhost:%d. El modelo esta cargando; espera unos minutos y mira `rayo status`.\n", fwd)
+	default:
+		fmt.Printf("tunel abierto en localhost:%d. El servidor no responde todavia; mira `rayo logs`.\n", fwd)
 	}
 }
 

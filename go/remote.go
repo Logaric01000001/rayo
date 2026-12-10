@@ -43,7 +43,7 @@ func openTunnelErr(host, port, user string, fwd int) (bool, string) {
 	try := func(extra string) (bool, string) {
 		args := []string{"-M", "-S", sockPth, "-f", "-N", "-p", port,
 			"-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/dev/null",
-			"-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes",
+			"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ExitOnForwardFailure=yes",
 			"-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", fwd, fwd)}
 		if extra != "" {
 			args = append(args, "-L", fmt.Sprintf("%s:%d:127.0.0.1:%d", extra, fwd, fwd))
@@ -90,6 +90,29 @@ func apiReady(p int, path string) bool {
 	return r.StatusCode == 200
 }
 
+// apiState distingue: "ready" (200), "loading" (503: el modelo aun carga) y "down" (sin conexion).
+func apiState(p int, path string) string {
+	if p == 0 {
+		p = port
+	}
+	if path == "" {
+		path = "/v1/models"
+	}
+	cl := http.Client{Timeout: 3 * time.Second}
+	resp, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d%s", p, path))
+	if err != nil {
+		return "down"
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case 200:
+		return "ready"
+	case 503:
+		return "loading"
+	}
+	return "down"
+}
+
 func remoteLog(ep *endpoint, n int) string {
 	cmd := fmt.Sprintf("tail -n %d /var/log/llama.log", n)
 	if ep.Log == "docker" {
@@ -114,7 +137,7 @@ func llamaArgs(repo, quant, file string, ctx int, cpuMoe bool, host string) stri
 		src = fmt.Sprintf("-hf %s --hf-file %s", repo, file)
 	}
 	return fmt.Sprintf("%s --alias %s --host %s --port %d -ngl 99 -c %d -np 1 --jinja -fa on "+
-		"--cache-type-k q8_0 --cache-type-v q8_0 --metrics%s", src, alias, host, port, ctx, moe)
+		"--cache-type-k q8_0 --cache-type-v q8_0 --metrics --no-reasoning-preserve%s", src, alias, host, port, ctx, moe)
 }
 
 const watchdog = `

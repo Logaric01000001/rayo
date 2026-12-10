@@ -323,21 +323,22 @@ func dockerRun(user, host, p, repo, quant, file string, ctx int, cpuMoe bool) er
 }
 
 func getEndpoint(s *State) *endpoint {
+	ep, _ := getEndpointErr(s)
+	return ep
+}
+
+func getEndpointErr(s *State) (*endpoint, error) {
 	if s.Provider == "ssh" {
 		return &endpoint{Status: "running", Host: fmt.Sprint(s.Ref["host"]), Port: fmt.Sprint(s.Ref["port"]),
-			User: fmt.Sprint(s.Ref["user"]), Log: "docker"}
+			User: fmt.Sprint(s.Ref["user"]), Log: "docker"}, nil
 	}
-	id := refID(s)
-	in, err := showInstance(id)
+	in, err := showInstance(refID(s))
 	if err != nil || in == nil {
-		return nil
+		return nil, err
 	}
 	ep := &endpoint{Status: in.Status, User: "root", Log: "file"}
 	ep.Host, ep.Port = in.sshTarget()
-	if ep.Host == "" {
-		ep.Host = ""
-	}
-	return ep
+	return ep, nil
 }
 
 func refID(s *State) int {
@@ -516,8 +517,13 @@ func waitInstance(st *State, fwd int) *endpoint {
 	t, last := time.Now(), ""
 	warned := false
 	for time.Since(t) < 20*time.Minute {
-		ep := getEndpoint(st)
+		ep, qerr := getEndpointErr(st)
 		status := "esperando a Vast"
+		if qerr != nil {
+			status = "no pude consultar Vast: " + truncate(qerr.Error(), 160)
+		} else if ep == nil {
+			status = "Vast no encuentra la instancia (puede haberse caido)"
+		}
 		if ep != nil {
 			status = ep.Status
 			if status == "" {

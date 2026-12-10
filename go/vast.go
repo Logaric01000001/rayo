@@ -178,24 +178,75 @@ func createInstance(id int, img, onstart, label string, disk int) (int, error) {
 }
 
 type instance struct {
-	Status   string `json:"actual_status"`
-	PublicIP string `json:"public_ipaddr"`
-	SSHHost  string `json:"ssh_host"`
-	SSHPort  int    `json:"ssh_port"`
-	Ports    map[string][]struct {
-		HostPort string `json:"HostPort"`
-	} `json:"ports"`
+	Status   string
+	PublicIP string
+	SSHHost  string
+	SSHPort  string
+	Ports22  string
 }
 
-// showInstance devuelve nil si la instancia ya no existe.
+func str(m map[string]any, k string) string {
+	switch x := m[k].(type) {
+	case string:
+		return x
+	case float64:
+		return fmt.Sprint(int(x))
+	}
+	return ""
+}
+
+func parseInstance(m map[string]any) *instance {
+	in := &instance{Status: str(m, "actual_status"), PublicIP: strings.TrimSpace(str(m, "public_ipaddr")),
+		SSHHost: str(m, "ssh_host"), SSHPort: str(m, "ssh_port")}
+	if ports, ok := m["ports"].(map[string]any); ok {
+		if l, ok := ports["22/tcp"].([]any); ok && len(l) > 0 {
+			if p, ok := l[0].(map[string]any); ok {
+				in.Ports22 = str(p, "HostPort")
+			}
+		}
+	}
+	if in.Status == "" {
+		in.Status = str(m, "cur_state")
+	}
+	return in
+}
+
+// showInstance devuelve (nil, nil) si la instancia ya no existe. Acepta las dos formas que usa la API
+// (objeto unico o lista) y cae al listado completo si la consulta directa falla.
 func showInstance(id int) (*instance, error) {
-	var r struct {
-		Instances *instance `json:"instances"`
+	var raw map[string]any
+	err := vastCall("GET", fmt.Sprintf("/instances/%d/?owner=me", id), nil, &raw)
+	if err == nil {
+		switch x := raw["instances"].(type) {
+		case map[string]any:
+			return parseInstance(x), nil
+		case []any:
+			if len(x) > 0 {
+				if m, ok := x[0].(map[string]any); ok {
+					return parseInstance(m), nil
+				}
+			}
+			return nil, nil
+		case nil:
+			if _, has := raw["instances"]; has {
+				return nil, nil
+			}
+		}
 	}
-	if err := vastCall("GET", fmt.Sprintf("/instances/%d/?owner=me", id), nil, &r); err != nil {
-		return nil, err
+	var list map[string]any
+	if err2 := vastCall("GET", "/instances/?owner=me", nil, &list); err2 != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, err2
 	}
-	return r.Instances, nil
+	items, _ := list["instances"].([]any)
+	for _, it := range items {
+		if m, ok := it.(map[string]any); ok && str(m, "id") == fmt.Sprint(id) {
+			return parseInstance(m), nil
+		}
+	}
+	return nil, nil
 }
 
 func destroyInstance(id int) error {
@@ -203,8 +254,8 @@ func destroyInstance(id int) error {
 }
 
 func (i *instance) sshTarget() (string, string) {
-	if p := i.Ports["22/tcp"]; i.PublicIP != "" && len(p) > 0 {
-		return strings.TrimSpace(i.PublicIP), p[0].HostPort
+	if i.PublicIP != "" && i.Ports22 != "" {
+		return i.PublicIP, i.Ports22
 	}
-	return i.SSHHost, fmt.Sprint(i.SSHPort)
+	return i.SSHHost, i.SSHPort
 }

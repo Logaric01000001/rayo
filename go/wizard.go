@@ -362,12 +362,33 @@ func stepQuant(w *wstate) int {
 
 func stepCtx(w *wstate) int {
 	i, err := pick("Contexto (memoria de la conversacion). Los agentes de codigo necesitan 64k o mas; mas contexto = mas VRAM = mas caro:",
-		[]string{"32k (mas barato, se llena rapido con agentes)", "64k (recomendado)", "128k (necesita mas VRAM)"}, 2, true)
+		[]string{"32k (mas barato, se llena rapido con agentes)", "64k (recomendado)", "128k (necesita mas VRAM)",
+			"256k (el maximo de muchos modelos; mucha VRAM)", "Otro (escribir el numero)"}, 2, true)
 	if err != nil {
 		return -1
 	}
-	w.ctx = []int{32768, 65536, 131072}[i]
-	return 1
+	if i < 4 {
+		w.ctx = []int{32768, 65536, 131072, 262144}[i]
+		return 1
+	}
+	for {
+		v, err := ask("Contexto en tokens (ej. 96k, 200k o 150000)", "128k", true)
+		if err != nil {
+			return -1
+		}
+		v = strings.ToLower(strings.TrimSpace(v))
+		mult := 1
+		if strings.HasSuffix(v, "k") {
+			mult, v = 1024, strings.TrimSuffix(v, "k")
+		}
+		n, e := strconv.Atoi(v)
+		if e != nil || n*mult < 4096 || n*mult > 1048576 {
+			fmt.Println("  Numero no valido (entre 4k y 1024k).")
+			continue
+		}
+		w.ctx = n * mult
+		return 1
+	}
 }
 
 func stepCliente(w *wstate) int {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -48,46 +50,99 @@ func updateDotenv(path string, vars [][2]string) error {
 	return os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }
 
-// connectArtex configura ARTEX (que corre en Docker) para usar el modelo de Rayo.
-func connectArtex(args []string) {
-	envPath := ".env"
-	if len(args) > 0 {
-		envPath = expand(args[0])
-		if fi, err := os.Stat(envPath); err == nil && fi.IsDir() {
-			envPath = strings.TrimRight(envPath, "/") + "/.env"
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// findArtexDir busca la carpeta de ARTEX: la indicada, la actual, o subiendo desde donde este el comando `artex`.
+func findArtexDir(explicit string) string {
+	isDir := func(d string) bool {
+		return fileExists(filepath.Join(d, ".env")) || fileExists(filepath.Join(d, ".env.example")) ||
+			fileExists(filepath.Join(d, "docker-compose.yml"))
+	}
+	if explicit != "" {
+		return explicit
+	}
+	if cwd, err := os.Getwd(); err == nil && isDir(cwd) {
+		return cwd
+	}
+	if p, err := exec.LookPath("artex"); err == nil {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
 		}
+		d := filepath.Dir(p)
+		for i := 0; i < 5; i++ {
+			if isDir(d) {
+				return d
+			}
+			d = filepath.Dir(d)
+		}
+	}
+	for _, n := range []string{"ARTEX", "artex", "Artex"} {
+		if d := filepath.Join(home, n); isDir(d) {
+			return d
+		}
+	}
+	return ""
+}
+
+// connectArtex configura ARTEX para usar el modelo de Rayo.
+func connectArtex(args []string) {
+	arg := ""
+	if len(args) > 0 {
+		arg = expand(args[0])
+	}
+	dir := findArtexDir(arg)
+	envPath := ".env"
+	if dir != "" {
+		envPath = filepath.Join(dir, ".env")
+		if fi, err := os.Stat(arg); arg != "" && err == nil && !fi.IsDir() {
+			envPath = arg
+			dir = filepath.Dir(arg)
+		}
+		fmt.Println("Carpeta de ARTEX:", dir)
+	} else {
+		fmt.Println("No encontre la carpeta de ARTEX (ni con el comando `artex`). Dime donde esta: rayo connect artex RUTA")
+	}
+	docker := dir == "" || fileExists(filepath.Join(dir, "docker-compose.yml")) || fileExists(filepath.Join(dir, "compose.yml"))
+	host := "host.docker.internal"
+	if !docker {
+		host = "127.0.0.1"
 	}
 	vars := [][2]string{
 		{"ARTEX_LLM_PROVIDER", "openai"},
-		{"ARTEX_LLM_BASE_URL", fmt.Sprintf("http://host.docker.internal:%d/v1", port)},
+		{"ARTEX_LLM_BASE_URL", fmt.Sprintf("http://%s:%d/v1", host, port)},
 		{"ARTEX_LLM_MODEL", alias},
 		{"OPENAI_API_KEY", "sk-local"},
-		{"ARTEX_LLM_PRIVATE_ENDPOINTS", fmt.Sprintf("host.docker.internal:%d", port)},
+		{"ARTEX_LLM_PRIVATE_ENDPOINTS", fmt.Sprintf("%s:%d", host, port)},
 	}
-	if _, err := os.Stat(envPath); err != nil {
-		fmt.Printf("No existe %s. Estas son las lineas para tu .env de ARTEX:\n\n", envPath)
+	if !fileExists(envPath) {
+		fmt.Printf("No existe %s. Estas son las lineas para el .env de ARTEX:\n\n", envPath)
 		for _, kv := range vars {
 			fmt.Printf("%s=%s\n", kv[0], kv[1])
 		}
+		fmt.Println("\nTambien puedes ponerlo en la web de ARTEX (System > LLM): proveedor OpenAI, URL", vars[1][1], ", modelo", alias, ", clave cualquiera.")
 	} else if err := updateDotenv(envPath, vars); err != nil {
 		die("no pude escribir %s: %v", envPath, err)
 	} else {
 		fmt.Printf("Actualice %s (copia en %s.rayo.bak).\n", envPath, envPath)
 	}
 	if s := loadState(); s != nil {
-		if ip := docker0IP(); ip != "" && s.Bind == "" {
-			s.Bind = ip
-			saveState(s)
-			fmt.Printf("Abriendo el tunel tambien en el puente de Docker (%s), solo visible para tus contenedores.\n", ip)
-			cmdReconnect()
-		} else if ip == "" {
-			fmt.Println("No encontre la interfaz docker0. Si ARTEX no llega al modelo: rayo reconnect --bind <IP del puente de Docker>.")
+		if docker {
+			if ip := docker0IP(); ip != "" && s.Bind == "" {
+				s.Bind = ip
+				saveState(s)
+				fmt.Printf("Abriendo el tunel tambien en el puente de Docker (%s), solo visible para tus contenedores.\n", ip)
+				cmdReconnect()
+			} else if ip == "" {
+				fmt.Println("No encontre la interfaz docker0. Si ARTEX no llega al modelo: rayo reconnect --bind <IP del puente de Docker>.")
+			}
 		}
 	} else {
 		fmt.Println("No hay GPU activa todavia: crea una con `rayo`, y vuelve a correr `rayo connect artex`.")
 	}
-	fmt.Println("Reinicia ARTEX para que tome el .env:  docker compose up -d")
-	fmt.Println("Si el contenedor no resuelve host.docker.internal, agrega al servicio en docker-compose.yml:")
-	fmt.Println("  extra_hosts: [\"host.docker.internal:host-gateway\"]")
+	fmt.Println("Reinicia ARTEX para que tome el .env:  artex down && artex up")
+	if docker {
+		fmt.Println("Si el contenedor no resuelve host.docker.internal, agrega al servicio en docker-compose.yml:")
+		fmt.Println("  extra_hosts: [\"host.docker.internal:host-gateway\"]")
+	}
 	fmt.Println("Usa un modelo con buen soporte de herramientas y contexto de 64k o mas.")
 }

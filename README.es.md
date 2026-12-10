@@ -17,8 +17,8 @@ API de Vast (sin el CLI `vastai`). Tiene los mismos comandos que la version Pyth
 up, comfy, pull, status, logs, down, history, connect, run, update, uninstall).
 
 ```bash
-cd go && go build -o ~/.local/bin/rayo-go .     # requiere Go 1.21+
-rayo-go --version
+cd go && go build -o ~/.local/bin/rayo .     # requiere Go 1.21+
+rayo --version
 ```
 
 Cuando haya un release publicado tambien puedes usar `go/install.sh`. Hasta que se valide en hardware real, la version

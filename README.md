@@ -17,8 +17,8 @@ directly (no `vastai` CLI). It has the same commands as the Python version (wiza
 comfy, pull, status, logs, down, history, connect, run, update, uninstall).
 
 ```bash
-cd go && go build -o ~/.local/bin/rayo-go .     # needs Go 1.21+
-rayo-go --version
+cd go && go build -o ~/.local/bin/rayo .     # needs Go 1.21+
+rayo --version
 ```
 
 When a release is published you can also run `go/install.sh`. Until it is validated on real hardware, the Python
